@@ -13,7 +13,7 @@ import (
 // MarkupPercent is the one markup parameter: listPrices() carries the upstream list, CanonicalModelPrices() applies it.
 const (
 	ListSource    = "https://chutes.ai/app"
-	ListAsOf      = "2026-11-03"
+	ListAsOf      = "2026-12-01"
 	MarkupPercent = 0
 	percent       = 100
 )
@@ -29,11 +29,16 @@ const (
 // date. LiteLLM reserves against it, and the egress clamps every request to it, so a larger max_tokens cannot overrun.
 func MaxOutputTokens() map[string]int {
 	return map[string]int{
-		"zai-org/GLM-5.2-TEE":                    maxOutputGLM,
-		"moonshotai/Kimi-K3-TEE":                 maxOutputKimi,
-		"deepseek-ai/DeepSeek-V4-Flash-0731-TEE": maxOutputDeepSeek,
-		"Qwen/Qwen3.5-397B-A17B-TEE":             maxOutputQwen,
-		"Qwen/Qwen3.8-27B-TEE":                   maxOutputQwen,
+		"zai-org/GLM-5.2-TEE":                               maxOutputGLM,
+		"moonshotai/Kimi-K3-TEE":                            maxOutputKimi,
+		"deepseek-ai/DeepSeek-V4-Flash-0731-TEE":            maxOutputDeepSeek,
+		"Qwen/Qwen3.5-397B-A17B-TEE":                        maxOutputQwen,
+		"Qwen/Qwen3.8-27B-TEE":                              maxOutputQwen,
+		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE":            131072,
+		"dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE": 393216,
+		"orcarouter/Qwen3.8-27B-Uncensored-TEE":             65536,
+		"OpenUncensored/Inkling-2-Mini-Uncensored-TEE":      65536,
+		"coder3101/gemma-4-31B-it-heretic-TEE":              65536,
 	}
 }
 
@@ -85,11 +90,16 @@ func microUSDPerMTok(costPerToken string) (uint64, error) {
 //nolint:mnd // price sheet: the literals are the data
 func listPrices() map[string]Price {
 	return map[string]Price{
-		"zai-org/GLM-5.2-TEE":                    {InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
-		"moonshotai/Kimi-K3-TEE":                 {InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
-		"deepseek-ai/DeepSeek-V4-Flash-0731-TEE": {InputMicroUSDPerMTok: 440_000, OutputMicroUSDPerMTok: 1_320_000},
-		"Qwen/Qwen3.5-397B-A17B-TEE":             {InputMicroUSDPerMTok: 450_000, OutputMicroUSDPerMTok: 3_000_000},
-		"Qwen/Qwen3.8-27B-TEE":                   {InputMicroUSDPerMTok: 39_000, OutputMicroUSDPerMTok: 1_250_000},
+		"zai-org/GLM-5.2-TEE":                               {InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
+		"moonshotai/Kimi-K3-TEE":                            {InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
+		"deepseek-ai/DeepSeek-V4-Flash-0731-TEE":            {InputMicroUSDPerMTok: 440_000, OutputMicroUSDPerMTok: 1_320_000},
+		"Qwen/Qwen3.5-397B-A17B-TEE":                        {InputMicroUSDPerMTok: 450_000, OutputMicroUSDPerMTok: 3_000_000},
+		"Qwen/Qwen3.8-27B-TEE":                              {InputMicroUSDPerMTok: 39_000, OutputMicroUSDPerMTok: 1_250_000},
+		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE":            {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 450_000},
+		"dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE": {InputMicroUSDPerMTok: 250_000, OutputMicroUSDPerMTok: 1_070_000},
+		"orcarouter/Qwen3.8-27B-Uncensored-TEE":             {InputMicroUSDPerMTok: 39_000, OutputMicroUSDPerMTok: 1_250_000},
+		"OpenUncensored/Inkling-2-Mini-Uncensored-TEE":      {InputMicroUSDPerMTok: 100_000, OutputMicroUSDPerMTok: 400_000},
+		"coder3101/gemma-4-31B-it-heretic-TEE":              {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
 	}
 }
 
