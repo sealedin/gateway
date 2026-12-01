@@ -19,10 +19,14 @@ const (
 )
 
 const (
-	maxOutputGLM      = 65535
-	maxOutputKimi     = 65535
-	maxOutputDeepSeek = 131072
-	maxOutputQwen     = 65536
+	maxOutputGLM         = 65535
+	maxOutputKimi        = 65535
+	maxOutputDeepSeek    = 131072
+	maxOutputQwen        = 65536
+	maxOutputGLMFlash    = 131072
+	maxOutputDeepSeekV41 = 393216
+	maxOutputInkling     = 65536
+	maxOutputGemma       = 65536
 )
 
 // MaxOutputTokens is each model's output limit, max_output_length in the catalog gateway/chutes-prices.yaml names with its
@@ -34,11 +38,11 @@ func MaxOutputTokens() map[string]int {
 		"deepseek-ai/DeepSeek-V4-Flash-0731-TEE":            maxOutputDeepSeek,
 		"Qwen/Qwen3.5-397B-A17B-TEE":                        maxOutputQwen,
 		"Qwen/Qwen3.8-27B-TEE":                              maxOutputQwen,
-		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE":            131072,
-		"dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE": 393216,
-		"orcarouter/Qwen3.8-27B-Uncensored-TEE":             65536,
-		"OpenUncensored/Inkling-2-Mini-Uncensored-TEE":      65536,
-		"coder3101/gemma-4-31B-it-heretic-TEE":              65536,
+		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE":            maxOutputGLMFlash,
+		"dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE": maxOutputDeepSeekV41,
+		"orcarouter/Qwen3.8-27B-Uncensored-TEE":             maxOutputQwen,
+		"OpenUncensored/Inkling-2-Mini-Uncensored-TEE":      maxOutputInkling,
+		"coder3101/gemma-4-31B-it-heretic-TEE":              maxOutputGemma,
 	}
 }
 
