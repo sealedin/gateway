@@ -66,6 +66,52 @@ model_list:
     model_info:
       max_input_tokens: 262144
       max_output_tokens: 65536
+  # Uncensored variants: the same route, attestation and pricing rules as the models above.
+  - model_name: "chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE"
+    litellm_params:
+      <<: *egress
+      model: "hosted_vllm/dealignai/GLM-5.3-Flash-UNCENSORED-TEE"
+      input_cost_per_token: 1.2e-7
+      output_cost_per_token: 4.5e-7
+    model_info:
+      max_input_tokens: 1048576
+      max_output_tokens: 131072
+  - model_name: "chutes/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+    litellm_params:
+      <<: *egress
+      model: "hosted_vllm/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+      input_cost_per_token: 2.5e-7
+      output_cost_per_token: 1.07e-6
+    model_info:
+      max_input_tokens: 1048576
+      max_output_tokens: 393216
+  - model_name: "chutes/orcarouter/Qwen3.8-27B-Uncensored-TEE"
+    litellm_params:
+      <<: *egress
+      model: "hosted_vllm/orcarouter/Qwen3.8-27B-Uncensored-TEE"
+      input_cost_per_token: 3.9e-8
+      output_cost_per_token: 1.25e-6
+    model_info:
+      max_input_tokens: 262144
+      max_output_tokens: 65536
+  - model_name: "chutes/OpenUncensored/Inkling-2-Mini-Uncensored-TEE"
+    litellm_params:
+      <<: *egress
+      model: "hosted_vllm/OpenUncensored/Inkling-2-Mini-Uncensored-TEE"
+      input_cost_per_token: 1.0e-7
+      output_cost_per_token: 4.0e-7
+    model_info:
+      max_input_tokens: 262144
+      max_output_tokens: 65536
+  - model_name: "chutes/coder3101/gemma-4-31B-it-heretic-TEE"
+    litellm_params:
+      <<: *egress
+      model: "hosted_vllm/coder3101/gemma-4-31B-it-heretic-TEE"
+      input_cost_per_token: 1.2e-7
+      output_cost_per_token: 3.7e-7
+    model_info:
+      max_input_tokens: 131072
+      max_output_tokens: 65536
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

@@ -25,7 +25,7 @@ func AllowedAPIBases() map[string]struct{} {
 	return map[string]struct{}{EgressBase: {}}
 }
 
-// ConfidentialModels is the served Chutes ids, each confidential_compute on llm.chutes.ai/v1/models on 2026-10-27.
+// ConfidentialModels is the served Chutes ids, each confidential_compute on llm.chutes.ai/v1/models on 2026-12-01.
 func ConfidentialModels() map[string]struct{} {
 	models := make(map[string]struct{})
 	for model := range MaxOutputTokens() {
