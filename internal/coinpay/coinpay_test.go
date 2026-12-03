@@ -43,6 +43,8 @@ type world struct {
 	callbacks map[string]string         // address by callback URL, as the forwarder holds them
 	payouts   map[string]string         // payout address by ticker, as the forwarder was told
 	issued    map[string]map[string]any // gateway keys by alias
+	budgets   map[string]float64        // budget by token of the keys a top-up can name
+	credits   map[string]bool           // credit names the gateway has applied
 	open      func(now time.Time) *coinpay.Store
 	tamper    func(*http.Request) // what happens to a callback after it was signed
 }
@@ -55,6 +57,7 @@ func newWorld(t *testing.T) *world {
 	}
 	w := &world{t: t, signer: signer, rate: xmrRate, now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC),
 		callbacks: map[string]string{}, payouts: map[string]string{}, issued: map[string]map[string]any{},
+		budgets: map[string]float64{}, credits: map[string]bool{},
 		orders: filepath.Join(t.TempDir(), "orders")}
 
 	forwarder := http.NewServeMux()
@@ -100,6 +103,28 @@ func newWorld(t *testing.T) *world {
 		alias, _ := body["alias"].(string)
 		w.issued[alias] = body
 		_ = json.NewEncoder(rw).Encode(map[string]string{"key": "sk-" + alias})
+	})
+	gw.HandleFunc("GET /v1/keys/token/{token}", func(rw http.ResponseWriter, r *http.Request) {
+		if _, ok := w.budgets[r.PathValue("token")]; !ok {
+			rw.WriteHeader(http.StatusNotFound)
+		}
+	})
+	gw.HandleFunc("POST /v1/keys/token/{token}/credits", func(rw http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Credit string  `json:"credit"`
+			USD    float64 `json:"amount_usd"`
+		}
+		token := r.PathValue("token")
+		_, known := w.budgets[token]
+		switch {
+		case r.Header.Get("Authorization") != "Bearer "+testOperator || json.NewDecoder(r.Body).Decode(&body) != nil:
+			rw.WriteHeader(http.StatusUnauthorized)
+		case !known:
+			rw.WriteHeader(http.StatusNotFound)
+		case !w.credits[body.Credit]: // the gateway adds a credit once per name
+			w.credits[body.Credit] = true
+			w.budgets[token] += body.USD
+		}
 	})
 	gwServer := httptest.NewServer(gw)
 	t.Cleanup(gwServer.Close)
@@ -156,6 +181,14 @@ func (w *world) do(req *http.Request) (int, map[string]any, string) {
 func (w *world) order(ticker string, usd float64) (int, map[string]any) {
 	w.t.Helper()
 	body := mustJSON(w.t, map[string]any{"ticker": ticker, "usd": usd})
+	code, reply, _ := w.do(httptest.NewRequest(http.MethodPost, "/pay/orders", bytes.NewReader(body)))
+	return code, reply
+}
+
+// topUp opens an order of 20 USD that credits the key token names.
+func (w *world) topUp(token string) (int, map[string]any) {
+	w.t.Helper()
+	body := mustJSON(w.t, map[string]any{"ticker": "xmr", "usd": 20, "top_up": token})
 	code, reply, _ := w.do(httptest.NewRequest(http.MethodPost, "/pay/orders", bytes.NewReader(body)))
 	return code, reply
 }
@@ -233,6 +266,48 @@ func TestAPaidOrderBecomesAKeyOnce(t *testing.T) {
 	}
 	if again, body := w.pay(order, "0.04", "tx2", nil); again != http.StatusOK || body != "ok" || len(w.issued) != 1 {
 		t.Fatalf("a second payment: %d %q, issued %v", again, body, w.issued)
+	}
+}
+
+func TestAPaidTopUpCreditsTheNamedKeyOnceAndIssuesNone(t *testing.T) {
+	w := newWorld(t)
+	token := strings.Repeat("ab", 32)
+	w.budgets[token] = 7
+	code, order := w.topUp(token)
+	if code != http.StatusCreated || order["top_up"] != true {
+		t.Fatalf("order: %d %v", code, order)
+	}
+	for range 2 { // the forwarder may report a payment more than once
+		if paid, body := w.pay(order, "0.04", "tx1", nil); paid != http.StatusOK || body != "ok" {
+			t.Fatalf("callback: %d %q", paid, body)
+		}
+	}
+	if w.budgets[token] != 27 || len(w.issued) != 0 || !w.credits["coin-"+str(order["order"])] {
+		t.Fatalf("budget %v, issued %v, credits %v", w.budgets[token], w.issued, w.credits)
+	}
+	_, paid := w.status(order["order"], order["claim"])
+	if paid["status"] != "paid" || paid["top_up"] != true || paid["credited_usd"] != 20.0 || paid["key"] != "" {
+		t.Fatalf("after payment: %v", paid)
+	}
+}
+
+func TestATopUpNeedsAKeyTheGatewayKnows(t *testing.T) {
+	w := newWorld(t)
+	if code, reply := w.topUp(strings.Repeat("0", 64)); code != http.StatusBadRequest || len(w.callbacks) != 0 {
+		t.Fatalf("an unknown key: %d %v, addresses %v", code, reply, w.callbacks)
+	}
+	if code, reply := w.topUp("sk-the-key-itself"); code != http.StatusBadRequest || len(w.callbacks) != 0 {
+		t.Fatalf("a raw key: %d %v", code, reply)
+	}
+	token := strings.Repeat("cd", 32)
+	w.budgets[token] = 1
+	_, order := w.topUp(token)
+	delete(w.budgets, token) // the key is deleted between the order and the payment
+	if code, body := w.pay(order, "0.04", "tx1", nil); code != http.StatusOK || body != "ok" {
+		t.Fatalf("callback: %d %q", code, body)
+	}
+	if _, paid := w.status(order["order"], order["claim"]); paid["status"] != "paid" || paid["credited_usd"] != 0.0 {
+		t.Fatalf("a payment for a key that is gone: %v", paid)
 	}
 }
 

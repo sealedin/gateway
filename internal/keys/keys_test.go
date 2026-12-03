@@ -14,6 +14,7 @@ import (
 	"github.com/sealedin/gateway/internal/gateway"
 	"github.com/sealedin/gateway/internal/keys"
 	"github.com/sealedin/gateway/internal/testsupport"
+	"github.com/sealedin/gateway/internal/usage"
 )
 
 const (
@@ -209,4 +210,88 @@ func TestGatewayFailureIsBadGateway(t *testing.T) {
 	status, body, _ := call(t, srv, http.MethodPost, "/v1/keys", operatorKey, `{"alias":"alice","max_budget_usd":1}`)
 	require.Equal(t, http.StatusBadGateway, status)
 	require.Equal(t, map[string]any{"error": "gateway unavailable"}, body)
+}
+
+// issueKey issues a key under alias and returns its token, the handle a top-up names it by.
+func issueKey(t *testing.T, srv *httptest.Server, alias string, budget float64) string {
+	t.Helper()
+	status, body, raw := call(t, srv, http.MethodPost, "/v1/keys", operatorKey,
+		fmt.Sprintf(`{"alias":%q,"max_budget_usd":%v}`, alias, budget))
+	require.Equal(t, http.StatusOK, status, raw)
+	key, _ := body["key"].(string)
+	require.NotEmpty(t, key)
+	return usage.TokenHash(key)
+}
+
+// A credit named by the payment adds to the budget once, however often the operator's service repeats it.
+func TestACreditRaisesTheBudgetOncePerName(t *testing.T) {
+	t.Parallel()
+	srv, _ := newService(t, nil)
+	token := issueKey(t, srv, "alice", 20)
+	path := "/v1/keys/token/" + token + "/credits"
+
+	status, body, _ := call(t, srv, http.MethodPost, path, operatorKey, `{"credit":"coin-one","amount_usd":5.5}`)
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, map[string]any{"alias": "alice", "max_budget_usd": 25.5, "added": true}, body)
+
+	status, body, _ = call(t, srv, http.MethodPost, path, operatorKey, `{"credit":"coin-one","amount_usd":5.5}`)
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, map[string]any{"alias": "alice", "max_budget_usd": 25.5, "added": false}, body)
+
+	status, body, _ = call(t, srv, http.MethodPost, path, operatorKey, `{"credit":"coin-two","amount_usd":0.1}`)
+	require.Equal(t, http.StatusOK, status, body)
+	require.InDelta(t, 25.6, body["max_budget_usd"], 1e-9)
+
+	status, body, _ = call(t, srv, http.MethodGet, "/v1/keys/alice", operatorKey, "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.InDelta(t, 25.6, body["max_budget_usd"], 1e-9)
+}
+
+// The token route says only that a key can be credited; a blocked key, like a marker of the sales service, cannot.
+func TestOnlyAUsableKeyIsKnownAndCredited(t *testing.T) {
+	t.Parallel()
+	srv, fake := newService(t, nil)
+	token := issueKey(t, srv, "alice", 20)
+
+	status, body, _ := call(t, srv, http.MethodGet, "/v1/keys/token/"+token, operatorKey, "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, map[string]any{"alias": "alice"}, body)
+
+	nobody := strings.Repeat("0", 64)
+	status, _, _ = call(t, srv, http.MethodGet, "/v1/keys/token/"+nobody, operatorKey, "")
+	require.Equal(t, http.StatusNotFound, status)
+	status, _, _ = call(t, srv, http.MethodPost, "/v1/keys/token/"+nobody+"/credits", operatorKey, `{"credit":"c","amount_usd":5}`)
+	require.Equal(t, http.StatusNotFound, status)
+	status, _, _ = call(t, srv, http.MethodGet, "/v1/keys/token/sk-raw-key", operatorKey, "")
+	require.Equal(t, http.StatusBadRequest, status)
+
+	fake.Block(token)
+	status, _, _ = call(t, srv, http.MethodGet, "/v1/keys/token/"+token, operatorKey, "")
+	require.Equal(t, http.StatusNotFound, status)
+	status, _, _ = call(t, srv, http.MethodPost, "/v1/keys/token/"+token+"/credits", operatorKey, `{"credit":"c","amount_usd":5}`)
+	require.Equal(t, http.StatusNotFound, status)
+}
+
+func TestACreditRejectsBadRequests(t *testing.T) {
+	t.Parallel()
+	srv, _ := newService(t, nil)
+	token := issueKey(t, srv, "alice", 9_999)
+	path := "/v1/keys/token/" + token + "/credits"
+	for name, body := range map[string]string{
+		"no name":            `{"amount_usd":5}`,
+		"a name of no alias": `{"credit":"Coin One","amount_usd":5}`,
+		"no amount":          `{"credit":"c"}`,
+		"nothing":            `{"credit":"c","amount_usd":0}`,
+		"a debit":            `{"credit":"c","amount_usd":-5}`,
+		"past the ceiling":   `{"credit":"c","amount_usd":2}`,
+		"an unknown field":   `{"credit":"c","amount_usd":1,"models":["x"]}`,
+	} {
+		status, _, raw := call(t, srv, http.MethodPost, path, operatorKey, body)
+		require.Equal(t, http.StatusBadRequest, status, "%s: %s", name, raw)
+	}
+	status, _, _ := call(t, srv, http.MethodPost, path, "wrong", `{"credit":"c","amount_usd":1}`)
+	require.Equal(t, http.StatusUnauthorized, status)
+	status, body, _ := call(t, srv, http.MethodGet, "/v1/keys/alice", operatorKey, "")
+	require.Equal(t, http.StatusOK, status)
+	require.InDelta(t, 9_999.0, body["max_budget_usd"], 1e-9)
 }

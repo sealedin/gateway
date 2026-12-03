@@ -25,6 +25,7 @@ type Order struct {
 	Address   string    `json:"address"`    // where the buyer pays
 	ClaimHash string    `json:"claim_hash"` // of the secret that reads the key
 	Created   time.Time `json:"created"`
+	TopUp     string    `json:"top_up,omitempty"` // the token of the key this order credits; empty for a new key
 
 	TxID        string    `json:"txid,omitempty"`
 	PaidCoin    string    `json:"paid_coin,omitempty"`

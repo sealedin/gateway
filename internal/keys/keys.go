@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/sealedin/gateway/internal/httpjson"
@@ -23,12 +27,25 @@ const (
 	// MaxRPMLimit is the measured ceiling of one key's rate limit.
 	MaxRPMLimit  = 600
 	maxBodyBytes = 4 << 10 // alias, budget, rpm: anything larger is not a request of ours
+
+	// creditsField is where a key's metadata lists the credits the operator added, so each is added once.
+	creditsField = "operator_credits"
+	microUSD     = 1_000_000 // budgets are kept to six decimals, as the sales service keeps them
+
+	aliasReply  = "alias"
+	budgetReply = "max_budget_usd"
 )
 
 // aliasPattern bounds what a key alias may be; it is echoed to LiteLLM and back, nothing else.
 var aliasPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 
-var errBadAlias = errors.New("alias must match " + aliasPattern.String())
+// tokenPattern is a key's token hash, the SHA-256 the gateway keeps it under: a handle that is no secret.
+var tokenPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+var (
+	errBadAlias = errors.New("alias must match " + aliasPattern.String())
+	errBadToken = errors.New("token must be the SHA-256 of the key in lowercase hex")
+)
 
 // Service issues and looks up virtual keys; an empty Operator refuses every request.
 type Service struct {
@@ -38,6 +55,7 @@ type Service struct {
 	Logger   *slog.Logger
 
 	rejected atomic.Int64 // bearer failures since start, logged so a probing client is visible
+	creditMu sync.Mutex   // a credit reads a key's budget, then writes it
 }
 
 // log is the injected logger, or the process default when a caller wired none.
@@ -48,10 +66,12 @@ func (s *Service) log() *slog.Logger {
 	return s.Logger
 }
 
-// Register mounts the two routes on mux; both demand the operator bearer.
+// Register mounts the routes on mux; all demand the operator bearer.
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/keys", s.authed(s.issue))
 	mux.HandleFunc("GET /v1/keys/{alias}", s.authed(s.lookup))
+	mux.HandleFunc("GET /v1/keys/token/{token}", s.authed(s.known))
+	mux.HandleFunc("POST /v1/keys/token/{token}/credits", s.authed(s.credit))
 }
 
 // authed answers 401 with no body unless the bearer equals the operator key; empty never matches empty.
@@ -95,11 +115,11 @@ func (s *Service) issue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log().Info("keys: issued", "alias", issued.Alias, "max_budget_usd", issued.MaxBudgetUSD, "rpm_limit", issued.RPMLimit)
 	httpjson.Write(w, http.StatusOK, map[string]any{
-		"key":            issued.Key,
-		"alias":          issued.Alias,
-		"max_budget_usd": issued.MaxBudgetUSD,
-		"rpm_limit":      issued.RPMLimit,
-		"models":         issued.Models,
+		"key":       issued.Key,
+		aliasReply:  issued.Alias,
+		budgetReply: issued.MaxBudgetUSD,
+		"rpm_limit": issued.RPMLimit,
+		"models":    issued.Models,
 	})
 }
 
@@ -135,10 +155,90 @@ func (s *Service) lookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
-		"alias":          info.Alias,
-		"spend_usd":      info.SpendUSD,
-		"max_budget_usd": info.MaxBudgetUSD,
+		aliasReply:  info.Alias,
+		"spend_usd": info.SpendUSD,
+		budgetReply: info.MaxBudgetUSD,
 	})
+}
+
+// usable reads the key a token hash names. A blocked key answers as an unknown one: it can spend nothing, and the markers
+// the sales service leaves are blocked keys.
+func (s *Service) usable(w http.ResponseWriter, r *http.Request) (usage.KeyInfo, bool) {
+	token := r.PathValue("token")
+	if !tokenPattern.MatchString(token) {
+		httpjson.Error(w, http.StatusBadRequest, errBadToken.Error())
+		return usage.KeyInfo{}, false
+	}
+	info, err := s.Gateway.LookupKey(r.Context(), token)
+	switch {
+	case errors.Is(err, usage.ErrKeyUnknown), err == nil && info.Blocked:
+		httpjson.Error(w, http.StatusNotFound, "unknown key")
+		return usage.KeyInfo{}, false
+	case err != nil:
+		s.writeGatewayError(w, err)
+		return usage.KeyInfo{}, false
+	}
+	return info, true
+}
+
+// known tells the operator that a token hash names a key that can be credited, and nothing of its budget or spend.
+func (s *Service) known(w http.ResponseWriter, r *http.Request) {
+	if info, ok := s.usable(w, r); ok {
+		httpjson.Write(w, http.StatusOK, map[string]any{aliasReply: info.Alias})
+	}
+}
+
+// creditRequest names one credit: the same name is added once, however often it is sent.
+type creditRequest struct {
+	Credit    string   `json:"credit"`
+	AmountUSD *float64 `json:"amount_usd"`
+}
+
+// credit adds to the budget of the key a token hash names, as a payment taken outside the enclave tops a key up. The
+// budget and the record of the credit change in one update, so a repeated request adds nothing.
+func (s *Service) credit(w http.ResponseWriter, r *http.Request) {
+	var req creditRequest
+	if err := httpjson.DecodeStrict(r, maxBodyBytes, &req); err != nil {
+		httpjson.Error(w, httpjson.DecodeStatus(err), err.Error())
+		return
+	}
+	switch {
+	case !aliasPattern.MatchString(req.Credit):
+		httpjson.Error(w, http.StatusBadRequest, "credit must match "+aliasPattern.String())
+		return
+	case req.AmountUSD == nil || !(*req.AmountUSD > 0) || *req.AmountUSD > MaxBudgetUSD:
+		httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("amount_usd must be a number > 0 and <= %d", MaxBudgetUSD))
+		return
+	}
+	s.creditMu.Lock()
+	defer s.creditMu.Unlock()
+	info, ok := s.usable(w, r)
+	if !ok {
+		return
+	}
+	applied, isList := info.Metadata[creditsField].([]any)
+	if info.Metadata[creditsField] != nil && !isList {
+		s.writeGatewayError(w, errors.New("keys: the key's record of credits is not a list"))
+		return
+	}
+	added := !slices.Contains(applied, any(req.Credit))
+	if added {
+		budget := math.Round((info.MaxBudgetUSD+*req.AmountUSD)*microUSD) / microUSD
+		if budget > MaxBudgetUSD {
+			httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("the key's budget would pass %d USD", MaxBudgetUSD))
+			return
+		}
+		metadata := make(map[string]any, len(info.Metadata)+1)
+		maps.Copy(metadata, info.Metadata)
+		metadata[creditsField] = append(slices.Clone(applied), req.Credit)
+		if err := s.Gateway.SetBudget(r.Context(), info.Token, budget, metadata); err != nil {
+			s.writeGatewayError(w, err)
+			return
+		}
+		info.MaxBudgetUSD = budget
+		s.log().Info("keys: credited", "alias", info.Alias, "credit", req.Credit, "amount_usd", *req.AmountUSD)
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{aliasReply: info.Alias, budgetReply: info.MaxBudgetUSD, "added": added})
 }
 
 // writeGatewayError logs the detail and answers a generic 502: the admin API's errors are the operator's, not a client's.

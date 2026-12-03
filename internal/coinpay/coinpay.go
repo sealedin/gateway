@@ -15,6 +15,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/sealedin/gateway/internal/httpjson"
+	"github.com/sealedin/gateway/internal/operator"
 )
 
 const (
@@ -51,11 +53,17 @@ type Forwarder interface {
 	Verify(callbackURL string, r *http.Request) error
 }
 
-// KeyIssuer is the gateway's operator key issuance.
+// KeyIssuer is the gateway's operator key issuance. Known and Credit serve a top-up: they name the key by its token, the
+// SHA-256 of its value, so the key itself never reaches this service.
 type KeyIssuer interface {
 	Exists(ctx context.Context, alias string) (bool, error)
 	Issue(ctx context.Context, alias string, budgetUSD float64, rpm int) (string, error)
+	Known(ctx context.Context, token string) (bool, error)
+	Credit(ctx context.Context, token, credit string, usd float64) error
 }
+
+// tokenPattern is a key's token: the SHA-256 of its value in lowercase hex, computed by the buyer.
+var tokenPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Config is what the service sells and where the coins go.
 type Config struct {
@@ -165,9 +173,10 @@ func (s *Service) listCoins(w http.ResponseWriter, r *http.Request) {
 type createRequest struct {
 	Ticker string   `json:"ticker"`
 	USD    *float64 `json:"usd"`
+	TopUp  string   `json:"top_up"` // the token of a key to credit instead of issuing a new one
 }
 
-// create opens an order: a price, an address and the secret that will read the key.
+// create opens an order: a price, an address and the secret that will read the key, or the outcome of a top-up.
 func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	var req createRequest
 	if err := httpjson.DecodeStrict(r, maxBodyBytes, &req); err != nil {
@@ -185,6 +194,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	case !s.limiter.Allow():
 		w.Header().Set("Retry-After", retryAfter)
 		httpjson.Error(w, http.StatusTooManyRequests, "too many orders, retry shortly")
+		return
+	}
+	if req.TopUp != "" && !s.creditable(w, r, req.TopUp) {
 		return
 	}
 	usd := math.Round(*req.USD*centsPerUSD) / centsPerUSD
@@ -209,7 +221,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	order := Order{ID: id, Ticker: req.Ticker, USD: usd, Amount: amount, Rate: quoteRate, Address: address,
-		ClaimHash: hashClaim(claim), Created: s.Now().UTC()}
+		ClaimHash: hashClaim(claim), Created: s.Now().UTC(), TopUp: req.TopUp}
 	if err = s.store.Put(order); err != nil {
 		s.unavailable(w, "order", err) // an order that would not survive a restart must not be paid
 		return
@@ -217,6 +229,23 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	reply := s.view(order)
 	reply["claim"] = claim
 	httpjson.Write(w, http.StatusCreated, reply)
+}
+
+// creditable checks a top-up's key before anything is paid: a payment for a key that is not there could only be credited
+// by hand.
+func (s *Service) creditable(w http.ResponseWriter, r *http.Request, token string) bool {
+	if !tokenPattern.MatchString(token) {
+		httpjson.Error(w, http.StatusBadRequest, "top_up must be the SHA-256 of the key in lowercase hex")
+		return false
+	}
+	known, err := s.keys.Known(r.Context(), token)
+	switch {
+	case err != nil:
+		s.unavailable(w, "key", err)
+	case !known:
+		httpjson.Error(w, http.StatusBadRequest, "this key is unknown or blocked")
+	}
+	return err == nil && known
 }
 
 // status shows an order to the holder of its claim secret, with the key once it is paid.
@@ -240,12 +269,13 @@ func (s *Service) view(order Order) map[string]any {
 		"address":    order.Address,
 		"expires_at": order.Created.Add(s.cfg.QuoteTTL),
 		"status":     "pending",
+		"top_up":     order.TopUp != "",
 	}
 	if order.Paid() {
 		view["status"] = "paid"
 		view["credited_usd"] = order.CreditedUSD
 		view["txid"] = order.TxID
-		view["key"] = order.Key // empty when the key was never issued or is no longer kept
+		view["key"] = order.Key // empty for a top-up, and when the key was never issued or is no longer kept
 	}
 	return view
 }
@@ -279,7 +309,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	s.credit(w, r, order.ID, txid, paidCoin, paid)
 }
 
-// credit turns one payment into the order's key, once.
+// credit turns one payment into the order's key, or into credit on the key the order tops up, once.
 func (s *Service) credit(w http.ResponseWriter, r *http.Request, id, txid, paidCoin string, paid float64) {
 	s.issueMu.Lock()
 	defer s.issueMu.Unlock()
@@ -302,26 +332,41 @@ func (s *Service) credit(w http.ResponseWriter, r *http.Request, id, txid, paidC
 	}
 	credited := math.Min(math.Floor(paid/coinPerUSD*centsPerUSD+centEpsilon)/centsPerUSD, s.cfg.MaxUSD)
 	order.TxID, order.PaidCoin, order.PaidAt, order.CreditedUSD, order.Alias = txid, paidCoin, now, credited, aliasPrefix+id
-	taken, err := s.keys.Exists(r.Context(), order.Alias)
+	var err error
 	switch {
-	case err != nil:
-		s.retryLater(w, "lookup", id, err)
-		return
-	case taken:
-		s.logger.Error("coinpay: the key of this order was issued and lost, issue another by hand", "order", id, "txid", txid)
 	case credited <= 0:
 		s.logger.Error("coinpay: a payment too small to credit", "order", id, "txid", txid, "coin", paidCoin)
-	default:
-		if order.Key, err = s.keys.Issue(r.Context(), order.Alias, credited, s.cfg.RPMLimit); err != nil {
-			s.retryLater(w, "issue", id, err)
-			return
+	case order.TopUp != "":
+		err = s.keys.Credit(r.Context(), order.TopUp, order.Alias, credited) // named by the order, so a repeat adds nothing
+		if errors.Is(err, operator.ErrKeyGone) {
+			s.logger.Error("coinpay: the key of this top-up is gone, credit the payment by hand", "order", id, "txid", txid)
+			order.CreditedUSD, err = 0, nil
 		}
+	default:
+		order.Key, err = s.issue(r.Context(), order)
+	}
+	if err != nil {
+		s.retryLater(w, "credit", id, err)
+		return
 	}
 	if err = s.store.Put(order); err != nil {
 		s.logger.Error("coinpay: paid but not recorded, the key is lost at the next restart", "order", id, "txid", txid, "err", err)
 	}
 	s.logger.Info("coinpay: paid", "order", id, "ticker", order.Ticker, "coin", paidCoin, "credited_usd", credited, "txid", txid)
 	writeOK(w)
+}
+
+// issue makes the order's key. An alias that is taken means the key was issued and its value lost with a crash.
+func (s *Service) issue(ctx context.Context, order Order) (string, error) {
+	taken, err := s.keys.Exists(ctx, order.Alias)
+	if err != nil {
+		return "", err
+	}
+	if taken {
+		s.logger.Error("coinpay: the key of this order was issued and lost, issue another by hand", "order", order.ID, "txid", order.TxID)
+		return "", nil
+	}
+	return s.keys.Issue(ctx, order.Alias, order.CreditedUSD, s.cfg.RPMLimit)
 }
 
 func writeOK(w http.ResponseWriter) {
