@@ -20,10 +20,17 @@ The forwarder is [PayGate.to](https://paygate.to/docs/crypto-payment-api/), whic
 
 A payment of less than was quoted buys a smaller key, and one of more buys a larger one, up to the cap.
 
+## Topping up a key
+
+`POST /pay/orders` with `"top_up": "<token>"` beside the coin and the amount opens an order that adds its credit to an existing key and issues none. The token is the SHA-256 of the key's value in lowercase hex, computed by the buyer: the key itself never reaches this service, so a key bought inside the enclave stays unseen by the operator when it is topped up here. A token is a handle and no secret: whoever knows it can pay for that key and nothing more.
+
+The order is refused before an address is derived when the gateway holds no such key or the key is blocked. Once paid, the service has the gateway add the credit through the operator's `POST /v1/keys/token/<token>/credits`, named `coin-<order>`, which the gateway adds once however often the callback repeats. The order then shows `paid` with `credited_usd`, `top_up` true and an empty `key`.
+
 ## What it does not do
 
-- It cannot top up a key: the operator's route issues keys and has no way to raise a budget. Each paid order is a new key.
-- One order is one key. A second payment to a paid order is logged as an error with its transaction, to be credited by hand.
+- One order is one key or one top-up. A second payment to a paid order is logged as an error with its transaction, to be credited by hand.
+- A top-up whose key was deleted or blocked between the order and the payment is logged as an error and shown as paid with nothing credited, to be credited by hand.
+- A top-up here and a top-up of the same key over x402 or Solana Pay in the same instant can lose one of the two: each reads the budget, then writes it, in its own service. The lost one is credited by hand from the logs.
 - A payment below the forwarder's minimum for the coin never leaves the forwarder's address and is never reported. An order priced below that minimum is refused with the amount in USD that would pass, but a buyer who then sends less than was quoted can still fall under it.
 - A crash between the gateway issuing a key and the order being recorded loses that key. The next callback finds the alias taken and logs it, to be mended by hand.
 
