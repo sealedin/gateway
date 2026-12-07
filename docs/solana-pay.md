@@ -41,7 +41,6 @@ The key is derived from the enclave-only secret and the reference, so a repeated
 
 - **A QR scanned twice:** the second payment adds to the same key on the next claim. **A claim is what credits**, so if the page has stopped polling, the money waits in the treasury until the same code is claimed again.
 - **Under 5 USD:** nothing is issued, per transaction, the reply says so and the log says `operator must reconcile` at error level. Two payments of 3 USD do not add up.
-- **Over 500 USD:** what was paid is credited.
 - **A lost code:** there is no other way in. The payment stays in the treasury and only the operator can reconcile it, from the chain and the buyer's word.
 
 ## Abuse

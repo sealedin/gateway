@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	minPurchaseUSD  = 5 // per purchase; per-day limits are deliberately not enforced here
-	maxPurchaseUSD  = 500
+	minPurchaseUSD  = 5         // per purchase; per-day limits are deliberately not enforced here
 	baseUnitsPerUSD = 1_000_000 // USDC has six decimals and buys credits 1:1
 	fractionDigits  = len("000000")
 )
@@ -116,8 +115,8 @@ func decodeAmount(r *http.Request) (uint64, error) {
 		return 0, err
 	}
 	base, ok := parseBaseUnits(string(req.AmountUSD))
-	if !ok || base < minPurchaseUSD*baseUnitsPerUSD || base > maxPurchaseUSD*baseUnitsPerUSD {
-		return 0, fmt.Errorf("amount_usd must be a number from %d to %d with at most 6 decimals", minPurchaseUSD, maxPurchaseUSD)
+	if !ok || base < minPurchaseUSD*baseUnitsPerUSD {
+		return 0, fmt.Errorf("amount_usd must be a number of at least %d with at most 6 decimals", minPurchaseUSD)
 	}
 	return base, nil
 }

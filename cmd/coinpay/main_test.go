@@ -21,7 +21,7 @@ func TestWireRefusesPlainHTTPUnboundedSalesAndUnplacedPayouts(t *testing.T) {
 		}
 		return path
 	}
-	good := coinpay.Config{PublicURL: "https://pay.example", SiteURL: "https://site.example", MinUSD: 20, MaxUSD: 500,
+	good := coinpay.Config{PublicURL: "https://pay.example", SiteURL: "https://site.example", MinUSD: 20,
 		RPMLimit: 60, QuoteTTL: time.Hour}
 	opts := options{gatewayURL: "https://api.example", forwarder: "https://forwarder.example",
 		payoutsFile: payouts("good", `{"btc":"bc1qexample","evm":"0xexample"}`), ordersFile: filepath.Join(dir, "orders"),
@@ -33,7 +33,6 @@ func TestWireRefusesPlainHTTPUnboundedSalesAndUnplacedPayouts(t *testing.T) {
 		"plain callback":  func(c *coinpay.Config, _ *options) { c.PublicURL = "http://pay.example" },
 		"plain gateway":   func(_ *coinpay.Config, o *options) { o.gatewayURL = "http://api.example" },
 		"plain forwarder": func(_ *coinpay.Config, o *options) { o.forwarder = "http://forwarder.example" },
-		"no ceiling":      func(c *coinpay.Config, _ *options) { c.MaxUSD = 0 },
 		"no payouts":      func(_ *coinpay.Config, o *options) { o.payoutsFile = payouts("empty", `{}`) },
 		"unknown kind":    func(_ *coinpay.Config, o *options) { o.payoutsFile = payouts("typo", `{"bitcoin":"bc1qexample"}`) },
 		"missing file":    func(_ *coinpay.Config, o *options) { o.payoutsFile = filepath.Join(dir, "absent") },
