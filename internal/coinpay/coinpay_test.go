@@ -134,7 +134,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	pay.Keys = map[string]*rsa.PublicKey{"v1": &signer.PublicKey}
-	cfg := coinpay.Config{PublicURL: testPublic, SiteURL: testSite, MinUSD: 20, MaxUSD: 500, RPMLimit: 60, QuoteTTL: time.Hour,
+	cfg := coinpay.Config{PublicURL: testPublic, SiteURL: testSite, MinUSD: 20, RPMLimit: 60, QuoteTTL: time.Hour,
 		Payouts: map[string]string{"xmr": "4ours", "tron": "Tours"}}
 	keys := &operator.Client{BaseURL: gwServer.URL, Token: testOperator, HTTP: gwServer.Client()}
 	w.open = func(now time.Time) *coinpay.Store {
@@ -364,7 +364,7 @@ func TestAPaymentIsCreditedForWhatItIsWorth(t *testing.T) {
 		wantKeys int
 	}{
 		"half paid":             {"0.02", false, 10, 1},
-		"overpaid to the cap":   {"2", false, 500, 1},
+		"overpaid":              {"2", false, 1000, 1},
 		"dust":                  {"0.00001", false, 0, 0},
 		"late, at today's rate": {"0.04", true, 10, 1}, // the coin halved after the quote lapsed
 	} {
@@ -394,7 +394,6 @@ func TestAnOrderNeedsAnOfferedCoinAndAnAmountInRange(t *testing.T) {
 		"unmapped network":  {"ada", 20},
 		"a path":            {"xmr/../btc", 20},
 		"too little":        {"xmr", 19.99},
-		"too much":          {"xmr", 500.01},
 	} {
 		if code, reply := w.order(c.ticker, c.usd); code != http.StatusBadRequest {
 			t.Errorf("%s: %d %v", name, code, reply)

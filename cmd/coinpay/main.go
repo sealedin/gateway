@@ -28,7 +28,6 @@ const (
 	defaultListen     = ":8481"
 	defaultSite       = "https://sealedin.ai"
 	defaultMinUSD     = 5
-	defaultMaxUSD     = 500
 	defaultRPM        = 60
 	defaultQuoteTTL   = time.Hour
 	defaultKeepKeys   = 7 * 24 * time.Hour
@@ -68,7 +67,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	flags.StringVar(&cfg.PublicURL, "public-url", "", "this service's own https origin, which the forwarder calls back")
 	flags.StringVar(&cfg.SiteURL, "site", defaultSite, "the origin whose pages may call this service")
 	flags.Float64Var(&cfg.MinUSD, "min-usd", defaultMinUSD, "the smallest purchase")
-	flags.Float64Var(&cfg.MaxUSD, "max-usd", defaultMaxUSD, "the largest credit one payment can buy")
 	flags.IntVar(&cfg.RPMLimit, "rpm", defaultRPM, "requests a minute a bought key may make")
 	flags.DurationVar(&cfg.QuoteTTL, "quote-ttl", defaultQuoteTTL, "how long an order's price holds")
 	flags.StringVar(&opts.gatewayURL, "gateway", "", "the gateway's https origin, whose /v1/keys issues the keys")
@@ -93,7 +91,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.ListenAndServe() }()
-	logger.Info("coinpay listening", "addr", *listen, "min_usd", cfg.MinUSD, "max_usd", cfg.MaxUSD)
+	logger.Info("coinpay listening", "addr", *listen, "min_usd", cfg.MinUSD)
 	select {
 	case err = <-serveErr:
 		logger.Error("server failed", "err", err)
@@ -119,8 +117,8 @@ func wire(cfg coinpay.Config, opts options, logger *slog.Logger) (http.Handler, 
 	case !strings.HasPrefix(cfg.PublicURL, "https://") || !strings.HasPrefix(opts.gatewayURL, "https://") ||
 		!strings.HasPrefix(opts.forwarder, "https://"):
 		return nil, errors.New("-public-url, -gateway and -forwarder must be https origins")
-	case !(cfg.MinUSD > 0) || cfg.MaxUSD < cfg.MinUSD || cfg.RPMLimit <= 0 || cfg.QuoteTTL <= 0:
-		return nil, errors.New("-min-usd, -rpm and -quote-ttl must be positive, and -max-usd no less than -min-usd")
+	case !(cfg.MinUSD > 0) || cfg.RPMLimit <= 0 || cfg.QuoteTTL <= 0:
+		return nil, errors.New("-min-usd, -rpm and -quote-ttl must be positive")
 	}
 	raw, err := os.ReadFile(opts.payoutsFile)
 	if err != nil {

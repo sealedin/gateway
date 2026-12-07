@@ -71,7 +71,6 @@ type Config struct {
 	SiteURL   string            // the origin whose pages may call the service from a browser
 	Payouts   map[string]string // our address by Family; a coin with no address here is not offered
 	MinUSD    float64           // the smallest purchase
-	MaxUSD    float64           // the largest credit one payment can buy
 	RPMLimit  int               // the rate limit of a bought key
 	QuoteTTL  time.Duration     // how long an order's price holds; a later payment is priced when it arrives
 }
@@ -167,7 +166,7 @@ func (s *Service) listCoins(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, "coins", err)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, map[string]any{"coins": coins, "min_usd": s.cfg.MinUSD, "max_usd": s.cfg.MaxUSD})
+	httpjson.Write(w, http.StatusOK, map[string]any{"coins": coins, "min_usd": s.cfg.MinUSD})
 }
 
 type createRequest struct {
@@ -188,8 +187,8 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	case !tickerPattern.MatchString(req.Ticker) || payout == "":
 		httpjson.Error(w, http.StatusBadRequest, "this coin is not offered; see "+coinsRoute)
 		return
-	case req.USD == nil || !(*req.USD >= s.cfg.MinUSD) || *req.USD > s.cfg.MaxUSD:
-		httpjson.Error(w, http.StatusBadRequest, "usd must be between "+formatUSD(s.cfg.MinUSD)+" and "+formatUSD(s.cfg.MaxUSD))
+	case req.USD == nil || !(*req.USD >= s.cfg.MinUSD):
+		httpjson.Error(w, http.StatusBadRequest, "usd must be at least "+formatUSD(s.cfg.MinUSD))
 		return
 	case !s.limiter.Allow():
 		w.Header().Set("Retry-After", retryAfter)
@@ -330,7 +329,7 @@ func (s *Service) credit(w http.ResponseWriter, r *http.Request, id, txid, paidC
 			return
 		}
 	}
-	credited := math.Min(math.Floor(paid/coinPerUSD*centsPerUSD+centEpsilon)/centsPerUSD, s.cfg.MaxUSD)
+	credited := math.Floor(paid/coinPerUSD*centsPerUSD+centEpsilon) / centsPerUSD
 	order.TxID, order.PaidCoin, order.PaidAt, order.CreditedUSD, order.Alias = txid, paidCoin, now, credited, aliasPrefix+id
 	var err error
 	switch {

@@ -39,7 +39,6 @@ The order is refused before an address is derived when the gateway holds no such
 | Limit | Default | Flag |
 |---|---|---|
 | Smallest purchase | 5 USD, and no less than the forwarder's minimum for the coin | `-min-usd` |
-| Largest credit of one payment | 500 USD | `-max-usd` |
 | Rate of a bought key | 60 requests a minute | `-rpm` |
 | How long an order's price holds | 1 hour | `-quote-ttl` |
 | How long a paid order's key stays readable | 7 days | `-keep-keys` |
