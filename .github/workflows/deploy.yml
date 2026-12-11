@@ -81,6 +81,7 @@ jobs:
           SEALEDIN_ENV_SOURCE: environment
           PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
           CHUTES_API_KEY: ${{ secrets.CHUTES_API_KEY }}
+          NEAR_AI_API_KEY: ${{ secrets.NEAR_AI_API_KEY }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           SEALEDIN_OPERATOR_API_KEY: ${{ secrets.SEALEDIN_OPERATOR_API_KEY }}
           SOLANA_RPC_API_KEY: ${{ secrets.SOLANA_RPC_API_KEY }}

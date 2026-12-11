@@ -112,6 +112,27 @@ model_list:
     model_info:
       max_input_tokens: 131072
       max_output_tokens: 65536
+  # Classes: close models from two upstreams under one id (internal/gateway.Classes()). The egress tries the members
+  # in order, cheaper first, and the reply names the one that answered. The price is the highest list price among the
+  # members (gateway/chutes-prices.yaml, gateway/nearai-prices.yaml) plus the markup; the output limit is the lowest.
+  - model_name: "qwen3.8-27b-uncensored"
+    litellm_params:
+      <<: *egress
+      model: "hosted_vllm/qwen3.8-27b-uncensored"
+      input_cost_per_token: 4.0e-8
+      output_cost_per_token: 1.35e-6
+    model_info:
+      max_input_tokens: 262144
+      max_output_tokens: 65536
+  - model_name: "deepseek-v4.1-flash-uncensored"
+    litellm_params:
+      <<: *egress
+      model: "hosted_vllm/deepseek-v4.1-flash-uncensored"
+      input_cost_per_token: 3.0e-7
+      output_cost_per_token: 1.2e-6
+    model_info:
+      max_input_tokens: 1048576
+      max_output_tokens: 393216
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

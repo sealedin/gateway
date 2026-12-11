@@ -44,14 +44,16 @@ type liveKey struct {
 // FakeGateway is a LiteLLM admin stub: exported fields configure responses, accessors read recorded state back.
 type FakeGateway struct {
 	MasterKey string
-	SpendUSD  float64 // lifetime spend the stub reports for any key
+	SpendUSD  float64       // lifetime spend the stub reports for any key
+	Activity  []ActivityRow // what /user/daily/activity aggregates
 
-	mu        sync.Mutex
-	fail      map[string]bool // admin paths that answer 500, to play a gateway going down mid-flow
-	lateMint  bool            // /key/generate lands its row, then answers 500: a reply lost after the work
-	raceAlias bool            // the next alias lookup and alias check see nothing: a commit landing just after them
-	generated []GenerateCall
-	live      map[string]*liveKey // by token hash
+	mu              sync.Mutex
+	fail            map[string]bool // admin paths that answer 500, to play a gateway going down mid-flow
+	lateMint        bool            // /key/generate lands its row, then answers 500: a reply lost after the work
+	raceAlias       bool            // the next alias lookup and alias check see nothing: a commit landing just after them
+	generated       []GenerateCall
+	activityQueries []ActivityQuery
+	live            map[string]*liveKey // by token hash
 }
 
 // Client starts the stub server and returns a gateway client wired to it.
@@ -62,6 +64,7 @@ func (g *FakeGateway) Client(t *testing.T) *usage.Gateway {
 	mux.HandleFunc("GET /key/list", g.authed(g.list(t), "/key/list"))
 	mux.HandleFunc("GET /key/info", g.authed(g.info(t), "/key/info"))
 	mux.HandleFunc("POST /key/update", g.authed(g.update(t), "/key/update"))
+	mux.HandleFunc("GET /user/daily/activity", g.authed(g.activity(t), "/user/daily/activity"))
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return &usage.Gateway{BaseURL: server.URL, MasterKey: g.MasterKey, HTTP: server.Client()}

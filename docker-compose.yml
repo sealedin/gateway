@@ -32,13 +32,15 @@ services:
     networks:
       - internal
 
-  # Exits at start without CHUTES_API_KEY (fail closed); the mock model never reaches it, so the e2e runs without one.
+  # Exits at start without CHUTES_API_KEY or NEAR_AI_API_KEY (fail closed); the mock model never reaches it, so the e2e
+  # runs without them.
   egress:
     build:
       context: .
       dockerfile: Dockerfile.egress
     environment:
       CHUTES_API_KEY: ${CHUTES_API_KEY:-}
+      NEAR_AI_API_KEY: ${NEAR_AI_API_KEY:-}
     networks:
       - internal
       - egress

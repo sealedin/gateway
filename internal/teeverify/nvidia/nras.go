@@ -327,6 +327,28 @@ func NewNRAS(attestURL, jwksURL string, client *http.Client) *NRAS {
 	return &NRAS{attestURL: attestURL, jwksURL: jwksURL, client: client, Now: time.Now}
 }
 
+// AttestAll checks every GPU locally against the policy and for one architecture, then has NRAS judge the measurements.
+func (n *NRAS) AttestAll(ctx context.Context, policy Policy, evidence []Evidence, nonce [nonceSize]byte,
+	now time.Time) (*Verdict, error) {
+	if len(evidence) == 0 {
+		return nil, errors.New("nvidia: no GPU evidence")
+	}
+	arch := evidence[0].Arch
+	for i, g := range evidence {
+		report, err := VerifyLocal(g, nonce, now)
+		if err != nil {
+			return nil, fmt.Errorf("gpu %d: %w", i, err)
+		}
+		if err = policy.Check(report); err != nil {
+			return nil, fmt.Errorf("gpu %d: %w", i, err)
+		}
+		if g.Arch != arch {
+			return nil, fmt.Errorf("gpu %d: arch %q differs from gpu 0 %q", i, g.Arch, arch)
+		}
+	}
+	return n.Attest(ctx, arch, nonce, evidence)
+}
+
 // Attest posts the GPU evidence as an EAT bound to nonce and returns the verified, passing verdict.
 func (n *NRAS) Attest(ctx context.Context, arch string, nonce [nonceSize]byte, evidence []Evidence) (*Verdict, error) {
 	eat, err := json.Marshal(map[string]any{"arch": arch, "nonce": hex.EncodeToString(nonce[:]), "evidence_list": evidence})

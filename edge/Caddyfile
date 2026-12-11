@@ -101,7 +101,7 @@
 		# First match wins: purchases go to the service that holds the fee payer, ahead of the /v1/keys/* prefix.
 		@sales path /v1/keys/buy /v1/keys/recover /v1/keys/claim
 		reverse_proxy @sales sales:8476
-		@keys path /v1/keys /v1/keys/*
+		@keys path /v1/keys /v1/keys/* /v1/stats
 		reverse_proxy @keys identity:8473
 		import public
 		import inference

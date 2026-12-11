@@ -14,6 +14,10 @@ import (
 
 const maxReplyBytes = 64 << 10
 
+// BonusAliasPrefix starts the alias of every key the bonus service gives away; the gateway's usage statistics tell a
+// given key from a bought one by it.
+const BonusAliasPrefix = "bonus-x-"
+
 // Client calls the gateway as the operator.
 type Client struct {
 	BaseURL string

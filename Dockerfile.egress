@@ -1,5 +1,5 @@
-# golang:1.27.4-alpine by index digest; scripts/check-image-pins.sh rejects any tag (docs/litellm-pin.md).
-FROM golang@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+# golang:1.27.5-alpine by index digest; scripts/check-image-pins.sh rejects any tag (docs/litellm-pin.md).
+FROM golang@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -11,7 +11,9 @@ RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 # gcr.io/distroless/static-debian13:nonroot by index digest; see scripts/check-image-pins.sh.
 FROM gcr.io/distroless/static-debian13@sha256:25ac8f0c3b2334a9eb05452266bd4697864a8c8ef0ef71e5e6480d7f92868329
 COPY --from=build /out/gateway-egress /gateway-egress
-# The upstream policy is measured with the image: egress/policy.yaml is a governance input, not operator config.
+# The upstream policies are measured with the image: egress/policy.yaml (Chutes) and egress/nearai-policy.yaml are
+# governance inputs, not operator config.
 COPY egress/policy.yaml /policy.yaml
+COPY egress/nearai-policy.yaml /nearai-policy.yaml
 EXPOSE 8474
 ENTRYPOINT ["/gateway-egress"]

@@ -204,21 +204,7 @@ func (v *Verifier) checkGPUs(ctx context.Context, ev Evidence, nonce [nonceByteL
 	if v.GPU != nil {
 		return v.GPU.Verify(ctx, ev.GPUEvidence, nonce)
 	}
-	now := v.now()
-	arch := ev.GPUEvidence[0].Arch
-	for i, g := range ev.GPUEvidence {
-		report, err := nvidia.VerifyLocal(g, nonce, now)
-		if err != nil {
-			return nil, fmt.Errorf("gpu %d: %w", i, err)
-		}
-		if err = v.Policy.GPU.Check(report); err != nil {
-			return nil, fmt.Errorf("gpu %d: %w", i, err)
-		}
-		if g.Arch != arch {
-			return nil, fmt.Errorf("gpu %d: arch %q differs from gpu 0 %q", i, g.Arch, arch)
-		}
-	}
-	return v.NRAS.Attest(ctx, arch, nonce, ev.GPUEvidence)
+	return v.NRAS.AttestAll(ctx, v.Policy.GPU, ev.GPUEvidence, nonce, v.now())
 }
 
 // NewNonce returns a fresh 32-byte hex nonce.
