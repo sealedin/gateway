@@ -31,8 +31,14 @@ type boundedEvents struct {
 }
 
 func (b *boundedEvents) Read(p []byte) (int, error) {
+	if b.pending > maxRecord {
+		return 0, errRecord
+	}
 	n, err := b.body.Read(p)
 	for _, c := range p[:n] {
+		if b.pending > maxRecord {
+			break
+		}
 		b.pending++
 		switch c {
 		case '\n':
