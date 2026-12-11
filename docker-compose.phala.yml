@@ -5,7 +5,7 @@
 # Deploy/update: scripts/deploy-phala.sh. Verify: scripts/verify-gateway.sh <domain>. Clients: https://<domain>, the
 # custom domain routed by SNI through the platform gateway to the edge (our certificate, endorsed by /v1/tls; DNS in
 # docs/domain.md). Env vars travel
-# encrypted to the CVM (scripts/env-from-keychain.sh materializes the secrets): CHUTES_API_KEY (the egress upstream),
+# encrypted to the CVM (scripts/env-from-keychain.sh materializes the secrets): CHUTES_API_KEY and NEAR_AI_API_KEY (the egress upstreams),
 # POSTGRES_PASSWORD, SEALEDIN_OPERATOR_API_KEY (key issuance bearer), SOLANA_RPC_API_KEY (the rpcproxy's provider), plus
 # the per-operator value
 # SEALEDIN_EDGE_DOMAIN as a required interpolation. The LiteLLM master key is in no env file: the identity derives it
@@ -45,7 +45,7 @@ services:
 
   gateway:
     image: ghcr.io/sealedin/gateway-gateway@sha256:1d9a4d36ec2180d2578af98154726bf0bc5f48f67bb8d14fca644db6cddc18cf
-    # The gateway holds no provider key: its only upstream is the egress, which funds Chutes with CHUTES_API_KEY.
+    # The gateway holds no provider key: its only upstream is the egress, which funds Chutes and NEAR AI with CHUTES_API_KEY and NEAR_AI_API_KEY.
     environment:
       # Postgres enables LiteLLM virtual keys: revocable per-member keys with budgets and rate limits.
       DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the env file}@db:5432/litellm
@@ -62,12 +62,13 @@ services:
     networks:
       - internal
 
-  # Attested egress: the gateway's upstream for TEE models. It verifies each Chutes instance against the policy baked
-  # into its image and forwards end-to-end encrypted to the attested instance key; never published.
+  # Attested egress: the gateway's upstream for TEE models. It verifies each Chutes instance and each NEAR AI model
+  # enclave against the policies baked into its image and forwards end-to-end encrypted to the attested key; never published.
   egress:
     image: ghcr.io/sealedin/gateway-egress@sha256:6138100be7170ac6eec1dee0feb955c89f5bb638e66fcdde25e0e1b414e639c5
     environment:
       CHUTES_API_KEY: ${CHUTES_API_KEY:?set CHUTES_API_KEY in the env file}
+      NEAR_AI_API_KEY: ${NEAR_AI_API_KEY:?set NEAR_AI_API_KEY in the env file}
     networks:
       - internal
       - egress

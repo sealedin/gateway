@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-// Provider and Tier name what every catalog model is: a Chutes GPU TEE instance behind the attested egress.
+// Provider and Tier name what a catalog model is unless it says otherwise: a Chutes GPU TEE instance behind the
+// attested egress. Every member of a class is a GPU TEE too.
 const (
 	Provider = "chutes"
 	Tier     = "gpu-tee"
@@ -19,6 +20,14 @@ type CatalogModel struct {
 	Provider         string `json:"provider"`
 	Tier             string `json:"tier"`
 	UpstreamID       string `json:"upstream_id"`
+	// Members is set for a class only: the upstream models behind it, in the order they are tried.
+	Members []CatalogMember `json:"members,omitempty"`
+}
+
+// CatalogMember is one upstream model of a class.
+type CatalogMember struct {
+	Provider   string `json:"provider"`
+	UpstreamID string `json:"upstream_id"`
 }
 
 // Catalog is the measured price sheet with its provenance, the content the identity signs.
@@ -42,8 +51,15 @@ func CatalogFor(terms Terms) Catalog {
 	models := make([]CatalogModel, 0, len(prices))
 	for upstream, price := range prices {
 		in, out := price.USDPerMTok()
-		models = append(models, CatalogModel{ID: ServedModel(upstream), InputUSDPerMTok: in, OutputUSDPerMTok: out,
-			Provider: Provider, Tier: Tier, UpstreamID: upstream})
+		model := CatalogModel{ID: ServedModel(upstream), InputUSDPerMTok: in, OutputUSDPerMTok: out,
+			Provider: Provider, Tier: Tier, UpstreamID: upstream}
+		if class, ok := classByID(upstream); ok {
+			model.Provider = ProviderClass
+			for _, m := range class.Members {
+				model.Members = append(model.Members, CatalogMember{Provider: m.Provider, UpstreamID: m.Model})
+			}
+		}
+		models = append(models, model)
 	}
 	slices.SortFunc(models, func(a, b CatalogModel) int { return strings.Compare(a.ID, b.ID) })
 	return Catalog{ListAsOf: ListAsOf, ListSource: ListSource, MarkupPercent: MarkupPercent, Models: models,

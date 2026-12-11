@@ -20,17 +20,92 @@ const (
 	percent     = 100
 )
 
-// listSheet is gateway/chutes-prices.yaml, every price kept as its decimal text so the arithmetic below stays exact.
+// listSheet is a list file of gateway/, every price kept as its decimal text so the arithmetic below stays exact.
 type listSheet struct {
-	AsOf          string `yaml:"as_of"`
-	Source        string `yaml:"source"`
-	MarkupPercent uint64 `yaml:"markup_percent"`
-	Models        map[string]struct {
-		Input   string `yaml:"input_usd_per_mtok"`
-		Output  string `yaml:"output_usd_per_mtok"`
-		Max     int    `yaml:"max_output_tokens"`
-		Context int    `yaml:"max_input_tokens"`
-	} `yaml:"models"`
+	AsOf          string               `yaml:"as_of"`
+	Source        string               `yaml:"source"`
+	MarkupPercent uint64               `yaml:"markup_percent"`
+	Models        map[string]listEntry `yaml:"models"`
+}
+
+type listEntry struct {
+	Input   string `yaml:"input_usd_per_mtok"`
+	Output  string `yaml:"output_usd_per_mtok"`
+	Max     int    `yaml:"max_output_tokens"`
+	Context int    `yaml:"max_input_tokens"`
+}
+
+// higher is the larger of two decimal texts; an empty one loses.
+func higher(t *testing.T, a, b string) string {
+	t.Helper()
+	if a == "" {
+		return b
+	}
+	x, okA := new(big.Rat).SetString(a)
+	y, okB := new(big.Rat).SetString(b)
+	require.True(t, okA && okB, "not decimals: %q %q", a, b)
+	if x.Cmp(y) >= 0 {
+		return a
+	}
+	return b
+}
+
+// lower is the smaller of two limits, where zero means none is published.
+func lower(a, b int) int {
+	if a == 0 || (b != 0 && b < a) {
+		return b
+	}
+	return a
+}
+
+// measuredList is what the price sheet must equal before the markup, rebuilt from the two list files: every Chutes
+// model, and every class at the highest price and the lowest limits among its members, each read from its own list.
+func measuredList(t *testing.T) listSheet {
+	t.Helper()
+	var chutes, nearai listSheet
+	decodeYAML(t, "chutes-prices.yaml", &chutes)
+	decodeYAML(t, "nearai-prices.yaml", &nearai)
+	require.Equal(t, gateway.NearAIListAsOf, nearai.AsOf)
+	require.Equal(t, gateway.NearAIListSource, nearai.Source)
+	used := map[string]bool{}
+	for _, class := range gateway.Classes() {
+		require.NotContains(t, chutes.Models, class.ID)
+		var entry listEntry
+		for _, member := range class.Members {
+			list := chutes.Models
+			if member.Provider == gateway.ProviderNearAI {
+				list = nearai.Models
+				used[member.Model] = true
+			} else {
+				require.Equal(t, gateway.Provider, member.Provider)
+			}
+			listed, ok := list[member.Model]
+			require.True(t, ok, "%s is on no list", member.Model)
+			entry = listEntry{Input: higher(t, entry.Input, listed.Input), Output: higher(t, entry.Output, listed.Output),
+				Max: lower(entry.Max, listed.Max), Context: lower(entry.Context, listed.Context)}
+		}
+		chutes.Models[class.ID] = entry
+	}
+	require.Len(t, used, len(nearai.Models), "every NEAR AI model on the list is a member of a class")
+	return chutes
+}
+
+// The cheaper member answers first: no later member of a class undercuts the first on input or on output.
+func TestClassMembersRunCheapestFirst(t *testing.T) {
+	t.Parallel()
+	var chutes, nearai listSheet
+	decodeYAML(t, "chutes-prices.yaml", &chutes)
+	decodeYAML(t, "nearai-prices.yaml", &nearai)
+	for _, class := range gateway.Classes() {
+		require.GreaterOrEqual(t, len(class.Members), 2, class.ID)
+		first := chutes.Models[class.Members[0].Model]
+		for _, member := range class.Members[1:] {
+			next := nearai.Models[member.Model]
+			require.Equal(t, next.Input, higher(t, first.Input, next.Input), "%s input", class.ID)
+			require.Equal(t, next.Output, higher(t, first.Output, next.Output), "%s output", class.ID)
+		}
+		require.Equal(t, class.Members, gateway.Routes()[class.ID])
+	}
 }
 
 func decodeYAML(t *testing.T, name string, into any) {
@@ -63,8 +138,7 @@ func markedUp(t *testing.T, listUSD string, markup uint64) uint64 {
 // drift between the list file and the code, fails here before it changes what users are charged.
 func TestPriceSheetIsListPlusMarkup(t *testing.T) {
 	t.Parallel()
-	var list listSheet
-	decodeYAML(t, "chutes-prices.yaml", &list)
+	list := measuredList(t)
 	require.Equal(t, gateway.ListAsOf, list.AsOf)
 	require.Equal(t, gateway.ListSource, list.Source)
 	require.Equal(t, uint64(gateway.MarkupPercent), list.MarkupPercent)
@@ -119,8 +193,18 @@ func TestMeasuredCatalogEqualsPriceSheet(t *testing.T) {
 		price, ok := prices[m.UpstreamID]
 		require.True(t, ok, "%s is not on the price sheet", m.UpstreamID)
 		in, out := price.USDPerMTok()
-		require.Equal(t, gateway.CatalogModel{ID: gateway.ServedModel(m.UpstreamID), InputUSDPerMTok: in,
-			OutputUSDPerMTok: out, Provider: gateway.Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID}, m)
+		want := gateway.CatalogModel{ID: gateway.ServedModel(m.UpstreamID), InputUSDPerMTok: in,
+			OutputUSDPerMTok: out, Provider: gateway.Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID}
+		for _, class := range gateway.Classes() {
+			if class.ID != m.UpstreamID {
+				continue
+			}
+			want.ID, want.Provider = class.ID, gateway.ProviderClass
+			for _, member := range class.Members {
+				want.Members = append(want.Members, gateway.CatalogMember{Provider: member.Provider, UpstreamID: member.Model})
+			}
+		}
+		require.Equal(t, want, m)
 		ids = append(ids, m.ID)
 	}
 	require.Equal(t, gateway.CatalogModels(), ids, "sorted by id, exactly the models a key is scoped to")
@@ -134,6 +218,9 @@ func TestMeasuredCatalogIsPrintableASCII(t *testing.T) {
 	strs := []string{catalog.ListAsOf, catalog.ListSource}
 	for _, m := range catalog.Models {
 		strs = append(strs, m.ID, m.InputUSDPerMTok, m.OutputUSDPerMTok, m.Provider, m.Tier, m.UpstreamID)
+		for _, member := range m.Members {
+			strs = append(strs, member.Provider, member.UpstreamID)
+		}
 	}
 	for _, s := range strs {
 		require.NotEmpty(t, s)
@@ -146,8 +233,7 @@ func TestMeasuredCatalogIsPrintableASCII(t *testing.T) {
 // Three records of one limit: the list, the code the egress clamps with, the config LiteLLM reserves against.
 func TestMaxOutputTokensAgree(t *testing.T) {
 	t.Parallel()
-	var list listSheet
-	decodeYAML(t, "chutes-prices.yaml", &list)
+	list := measuredList(t)
 	var config struct {
 		ModelList []struct {
 			Params struct {

@@ -18,7 +18,7 @@ import (
 	"github.com/sealedin/gateway/internal/gateway"
 )
 
-const catalogTag = "sealedin-catalog-v1"
+const catalogTag = "sealedin-catalog-v2"
 
 // demoContent carries an ampersand in list_source: jq prints it raw, so the preimage must not HTML-escape.
 func demoContent() gateway.Catalog {

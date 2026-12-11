@@ -1,6 +1,6 @@
 package enclave
 
-// The signed catalog is a wire contract. Its preimage, byte for byte: the ASCII tag "sealedin-catalog-v1", one NUL
+// The signed catalog is a wire contract. Its preimage, byte for byte: the ASCII tag "sealedin-catalog-v2", one NUL
 // byte, then the canonical JSON of the reply with "signature" removed: a single object, keys in lexicographic order at
 // every level, no whitespace, integers unquoted, prices as decimal strings, UTF-8 with only the escapes JSON requires
 // (no HTML escaping). `jq -cjS 'del(.signature)'` on the reply reproduces that JSON.
@@ -18,7 +18,7 @@ import (
 	"github.com/sealedin/gateway/internal/httpjson"
 )
 
-const catalogDomain = "sealedin-catalog-v1" // wire-format tag, frozen at the first published image digest; any change after that bumps it
+const catalogDomain = "sealedin-catalog-v2" // wire-format tag, frozen at the first published image digest; any change after that bumps it
 
 // Catalog is the signed body: the price sheet and payment terms stamped with the issue time and the enclave key.
 type Catalog struct {

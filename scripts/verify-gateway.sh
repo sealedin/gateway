@@ -256,7 +256,7 @@ curl -sf --max-time 15 "$bootstrap/v1/catalog" > "$tmp/catalog.json" || { echo "
 if [ "$(jq -r .pubkey "$tmp/catalog.json")" != "$pubkey" ]; then
   echo "FAIL: /v1/catalog pubkey differs from /v1/quote" >&2; exit 1
 fi
-{ printf 'sealedin-catalog-v1'; printf '\0'; jq -cjS 'del(.signature)' "$tmp/catalog.json"; } > "$tmp/catalog.msg"
+{ printf 'sealedin-catalog-v2'; printf '\0'; jq -cjS 'del(.signature)' "$tmp/catalog.json"; } > "$tmp/catalog.msg"
 jq -r .signature "$tmp/catalog.json" | xxd -r -p > "$tmp/catalog.sig"
 if ! "$ossl" pkeyutl -verify -pubin -inkey "$tmp/pub.der" -keyform DER -rawin \
      -in "$tmp/catalog.msg" -sigfile "$tmp/catalog.sig" >/dev/null 2>&1; then

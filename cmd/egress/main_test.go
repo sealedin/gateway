@@ -19,19 +19,24 @@ import (
 
 func TestRunRefusesToStartWithoutKeyOrPolicy(t *testing.T) {
 	policy := filepath.Join("..", "..", "egress", "policy.yaml")
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
 	tests := []struct {
-		name string
-		key  string
-		args []string
-		want string
+		name    string
+		key     string
+		nearKey string
+		args    []string
+		want    string
 	}{
-		{"no api key", "", []string{"-policy", policy}, "CHUTES_API_KEY"},
-		{"no policy file", "cpk_x", []string{"-policy", filepath.Join(t.TempDir(), "missing.yaml")}, "policy"},
-		{"bad flag", "cpk_x", []string{"-nope"}, "flag provided but not defined"},
+		{"no api key", "", "nk", []string{"-policy", policy}, "CHUTES_API_KEY"},
+		{"no NEAR AI key", "cpk_x", "", []string{"-policy", policy}, "NEAR_AI_API_KEY"},
+		{"no policy file", "cpk_x", "nk", []string{"-policy", missing}, "policy"},
+		{"no NEAR AI policy file", "cpk_x", "nk", []string{"-policy", policy, "-nearai-policy", missing}, "nearai policy"},
+		{"bad flag", "cpk_x", "nk", []string{"-nope"}, "flag provided but not defined"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("CHUTES_API_KEY", tt.key)
+			t.Setenv("NEAR_AI_API_KEY", tt.nearKey)
 			var stderr bytes.Buffer
 			require.Equal(t, exitUsage, run(context.Background(), tt.args, &stderr))
 			require.Contains(t, stderr.String(), tt.want)
@@ -59,11 +64,13 @@ func (b *syncBuffer) String() string {
 
 func TestRunServesAndStopsOnCancel(t *testing.T) {
 	t.Setenv("CHUTES_API_KEY", "cpk_x")
+	t.Setenv("NEAR_AI_API_KEY", "nk")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	var stderr syncBuffer
 	go func() {
-		done <- run(ctx, []string{"-listen", "127.0.0.1:0", "-policy", filepath.Join("..", "..", "egress", "policy.yaml")}, &stderr)
+		done <- run(ctx, []string{"-listen", "127.0.0.1:0", "-policy", filepath.Join("..", "..", "egress", "policy.yaml"),
+			"-nearai-policy", filepath.Join("..", "..", "egress", "nearai-policy.yaml")}, &stderr)
 	}()
 	require.Eventually(t, func() bool { return strings.Contains(stderr.String(), "egress listening") }, 5*time.Second,
 		10*time.Millisecond)
