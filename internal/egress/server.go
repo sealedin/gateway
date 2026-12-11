@@ -108,7 +108,7 @@ type callLine struct {
 }
 
 func (l *callLine) emit(log *slog.Logger) {
-	attrs := []any{"model", l.model, "chute", l.call.Chute, "instance", l.call.Instance, "stream", l.stream, "status", l.status,
+	attrs := []any{"model", l.model, "provider", l.call.Provider, "upstream_model", l.call.Model, "chute", l.call.Chute, "instance", l.call.Instance, "stream", l.stream, "status", l.status,
 		"attest_wait_ms", l.call.AttestWait.Milliseconds()}
 	if !l.call.Sent.IsZero() && !l.call.FirstByte.IsZero() {
 		attrs = append(attrs, "first_byte_ms", l.call.FirstByte.Sub(l.call.Sent).Milliseconds())

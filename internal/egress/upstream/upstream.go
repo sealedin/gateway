@@ -26,6 +26,7 @@ type Reply struct {
 
 // Call is what one upstream call reports for its log line: routing and timing, never content, keys or nonces.
 type Call struct {
+	Provider, Model  string // the member that answered, set by the router
 	Chute, Instance  string
 	AttestWait       time.Duration
 	Sent             time.Time // when the request left; zero if it never did
@@ -40,6 +41,15 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("upstream: HTTP %d: %s", e.Status, e.Detail) }
+
+// Member is one upstream that serves a catalog id: a provider by its policy name and the model id it knows.
+type Member struct {
+	Provider string
+	Model    string
+}
+
+// Name is the member as replies and logs call it.
+func (m Member) Name() string { return m.Provider + "/" + m.Model }
 
 // Provider forwards an OpenAI-compatible request for model to an attested instance, filling call as it goes. Every
 // error from Invoke and from reading a Reply's Body is logged, so none may carry content, keys or nonces.

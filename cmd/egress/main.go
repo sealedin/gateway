@@ -16,6 +16,7 @@ import (
 
 	"github.com/sealedin/gateway/internal/egress"
 	"github.com/sealedin/gateway/internal/egress/chutes"
+	"github.com/sealedin/gateway/internal/egress/upstream"
 	"github.com/sealedin/gateway/internal/gateway"
 	"github.com/sealedin/gateway/internal/limits"
 	"github.com/sealedin/gateway/internal/teeverify/nvidia"
@@ -110,7 +111,12 @@ func wire(policyPath, apiKey string, logger *slog.Logger) (http.Handler, error) 
 	provider := chutes.NewProvider(policy.Hosts.API, apiKey, newClient(upstreamTimeout), catalog, attester)
 	logger.Info("egress policy loaded", "provider", policy.Provider, "api", policy.Hosts.API,
 		"reattest_interval", policy.ReattestInterval, "images", len(policy.Upstream.TDX.Images))
-	return egress.NewMux(provider, gateway.MaxOutputTokens(), logger), nil
+	router, err := egress.NewRouter(map[string]upstream.Provider{gateway.Provider: provider}, gateway.Routes(),
+		egress.FirstTokenDeadline, logger)
+	if err != nil {
+		return nil, err
+	}
+	return egress.NewMux(router, gateway.MaxOutputTokens(), logger), nil
 }
 
 // newClient talks only to the hosts the policy names: no proxy from the environment, no redirects.
