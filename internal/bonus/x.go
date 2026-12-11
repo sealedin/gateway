@@ -41,6 +41,9 @@ type X struct {
 type Account struct {
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
+	Metrics   struct {
+		Followers int `json:"followers_count"`
+	} `json:"public_metrics"`
 }
 
 // AuthorizeLink is where the browser goes to sign in, with the PKCE challenge of verifier.
@@ -94,7 +97,7 @@ func (x *X) Me(ctx context.Context, token string) (Account, error) {
 	var reply struct {
 		Data Account `json:"data"`
 	}
-	if err := x.get(ctx, token, "/2/users/me?user.fields=created_at", "me", &reply); err != nil {
+	if err := x.get(ctx, token, "/2/users/me?user.fields=created_at,public_metrics", "me", &reply); err != nil {
 		return Account{}, err
 	}
 	if reply.Data.ID == "" {
