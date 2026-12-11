@@ -3,6 +3,7 @@ package upstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -55,4 +56,17 @@ func (m Member) Name() string { return m.Provider + "/" + m.Model }
 // error from Invoke and from reading a Reply's Body is logged, so none may carry content, keys or nonces.
 type Provider interface {
 	Invoke(ctx context.Context, model, path string, stream bool, body []byte, call *Call) (*Reply, error)
+}
+
+// CompletionTokens reads only the count from a plain reply; one without it logs without it.
+func CompletionTokens(reply []byte) *int {
+	var parsed struct {
+		Usage struct {
+			CompletionTokens *int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(reply, &parsed) != nil {
+		return nil
+	}
+	return parsed.Usage.CompletionTokens
 }

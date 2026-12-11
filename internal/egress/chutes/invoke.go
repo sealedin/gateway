@@ -73,7 +73,7 @@ func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, 
 	if err != nil {
 		return nil, err
 	}
-	call.CompletionTokens = completionTokens(plain)
+	call.CompletionTokens = upstream.CompletionTokens(plain)
 	return &upstream.Reply{ContentType: "application/json", Body: io.NopCloser(bytes.NewReader(plain))}, nil
 }
 
@@ -117,19 +117,6 @@ func refusalDetail(raw []byte) string {
 	default:
 		return fmt.Sprintf("withheld, %d bytes", len(raw))
 	}
-}
-
-// completionTokens reads only the count; a reply without one logs without one.
-func completionTokens(reply []byte) *int {
-	var parsed struct {
-		Usage struct {
-			CompletionTokens *int `json:"completion_tokens"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(reply, &parsed) != nil {
-		return nil
-	}
-	return parsed.Usage.CompletionTokens
 }
 
 // decryptStream turns the encrypted SSE (e2e_init, then e2e frames wrapping the upstream's own SSE) into plain SSE. A
