@@ -33,6 +33,7 @@ type world struct {
 
 	follows   bool
 	createdAt time.Time
+	followers int
 	xCalls    int
 	verifier  string // what the token call received
 	issued    map[string]map[string]any
@@ -40,7 +41,7 @@ type world struct {
 
 func newWorld(t *testing.T, maxKeys int) *world {
 	t.Helper()
-	w := &world{t: t, follows: true, createdAt: time.Now().Add(-365 * 24 * time.Hour), issued: map[string]map[string]any{},
+	w := &world{t: t, follows: true, followers: 10, createdAt: time.Now().Add(-365 * 24 * time.Hour), issued: map[string]map[string]any{},
 		ledger: filepath.Join(t.TempDir(), "ledger")}
 
 	x := http.NewServeMux()
@@ -53,10 +54,18 @@ func newWorld(t *testing.T, maxKeys int) *world {
 		}
 		_, _ = rw.Write([]byte(`{"access_token":"user-token"}`))
 	})
-	x.HandleFunc("GET /2/users/me", func(rw http.ResponseWriter, _ *http.Request) {
+	x.HandleFunc("GET /2/users/me", func(rw http.ResponseWriter, r *http.Request) {
 		w.xCalls++
-		created := w.createdAt.UTC().Format(time.RFC3339)
-		_ = json.NewEncoder(rw).Encode(map[string]any{"data": map[string]any{"id": "42", "created_at": created}})
+		data := map[string]any{"id": "42"}
+		for field := range strings.SplitSeq(r.URL.Query().Get("user.fields"), ",") { // X sends only the fields asked for
+			switch field {
+			case "created_at":
+				data["created_at"] = w.createdAt.UTC().Format(time.RFC3339)
+			case "public_metrics":
+				data["public_metrics"] = map[string]any{"followers_count": w.followers}
+			}
+		}
+		_ = json.NewEncoder(rw).Encode(map[string]any{"data": data})
 	})
 	x.HandleFunc("GET /2/users/by/username/"+testAccount, func(rw http.ResponseWriter, r *http.Request) {
 		w.xCalls++
@@ -100,7 +109,7 @@ func newWorld(t *testing.T, maxKeys int) *world {
 		t.Fatal(err)
 	}
 	cfg := bonus.Config{PublicURL: "https://bonus.example", SiteURL: "https://site.example", Account: testAccount, BudgetUSD: 10,
-		RPMLimit: 20, MaxKeys: maxKeys, MinAccountAge: 30 * 24 * time.Hour}
+		RPMLimit: 20, MaxKeys: maxKeys, MinAccountAge: 30 * 24 * time.Hour, MinFollowers: 10}
 	xClient := &bonus.X{ClientID: "client", AuthorizeURL: "https://x.example/authorize", APIBase: xServer.URL, HTTP: xServer.Client()}
 	operator := &operator.Client{BaseURL: gwServer.URL, Token: testOperator, HTTP: gwServer.Client()}
 	w.service = bonus.New(cfg, xClient, operator, ledger, slog.New(slog.DiscardHandler))
@@ -201,6 +210,7 @@ func TestRefusals(t *testing.T) {
 	}{
 		{"not following", func(w *world) { w.follows = false }, bonus.ResultNotFollowing},
 		{"account too new", func(w *world) { w.createdAt = time.Now().Add(-time.Hour) }, bonus.ResultTooNew},
+		{"too few followers", func(w *world) { w.followers = 9 }, bonus.ResultTooFewFollowers},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

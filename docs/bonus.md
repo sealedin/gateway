@@ -12,9 +12,9 @@ purpose: The follower bonus: a one-time key for X accounts that follow ours, how
 
 1. `GET /x/start` puts a random state and a PKCE verifier in a ten-minute cookie and redirects to X (OAuth 2.0, scopes `users.read tweet.read follows.read`).
 2. X returns the browser to `GET /x/callback`. The state must match the cookie, which ties the callback to the browser that started.
-3. The service exchanges the code, reads `GET /2/users/me` (id, creation date) and `GET /2/users/by/username/<account>?user.fields=connection_status` with the user's token. `following` in `connection_status` is the follow. The token is used for these two calls and dropped.
+3. The service exchanges the code, reads `GET /2/users/me` (id, creation date, follower count) and `GET /2/users/by/username/<account>?user.fields=connection_status` with the user's token. `following` in `connection_status` is the follow. The token is used for these two calls and dropped.
 4. The alias is `bonus-x-` and 128 bits of a SHA-256 over the X account id. If the gateway knows the alias, the bonus was taken. Otherwise the gateway issues the key and the alias goes into the ledger file.
-5. Every outcome ends in a redirect to the site's `/bonus` page with `#result=<outcome>` and, once, `&key=<key>`. A fragment reaches no server and no log; the page takes it out of the address before its analytics load and shows the key, once. Outcomes: `issued`, `not_following`, `too_new`, `taken`, `over`, `expired`, `cancelled`, `busy`, `unavailable`.
+5. Every outcome ends in a redirect to the site's `/bonus` page with `#result=<outcome>` and, once, `&key=<key>`. A fragment reaches no server and no log; the page takes it out of the address before its analytics load and shows the key, once. Outcomes: `issued`, `not_following`, `too_new`, `too_few_followers`, `taken`, `over`, `expired`, `cancelled`, `busy`, `unavailable`.
 
 Nothing is stored per visitor. The gateway holds the alias, so one X account gets one key however often it signs in, and the gateway's records name no account, though anyone holding them can test a known account id against them.
 
@@ -25,7 +25,8 @@ Nothing is stored per visitor. The gateway holds the alias, so one X account get
 | Budget of a bonus key | 10 USD | `-budget` |
 | Rate of a bonus key | 20 requests a minute | `-rpm` |
 | Keys before the promotion ends | 100 | `-max-keys` |
-| Youngest X account served | 30 days | `-min-account-age` |
+| Youngest X account served | 180 days | `-min-account-age` |
+| Fewest followers of an X account served | 10 | `-min-followers` |
 | Claims reaching X | 1 a second, burst 20 | fixed |
 
 The worst case is `-max-keys` times `-budget`, 1,000 USD by default, spent at the upstream. The count survives a restart through the ledger file (`-ledger-file`, one alias a line). A lost ledger resets the count, not the one-per-account rule.

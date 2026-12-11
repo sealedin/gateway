@@ -47,6 +47,7 @@ type Config struct {
 	RPMLimit      int           // its rate limit
 	MaxKeys       int           // the promotion ends after this many
 	MinAccountAge time.Duration // younger X accounts get nothing: fresh accounts are what a farm makes
+	MinFollowers  int           // accounts with fewer followers get nothing: an empty account is cheap to keep spare
 }
 
 // Service holds the routes' state.
@@ -131,6 +132,10 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		s.finish(w, r, ResultTooNew, "")
 		return
 	}
+	if account.Metrics.Followers < s.cfg.MinFollowers {
+		s.finish(w, r, ResultTooFewFollowers, "")
+		return
+	}
 	follows, err := s.x.Follows(r.Context(), token, s.cfg.Account)
 	if err != nil {
 		s.unavailable(w, r, err)
@@ -192,15 +197,16 @@ func (s *Service) unavailable(w http.ResponseWriter, r *http.Request, err error)
 
 // The outcomes the site page is told, which is also how a test tells them apart.
 const (
-	ResultIssued       = "issued"
-	ResultNotFollowing = "not_following"
-	ResultTooNew       = "too_new"
-	ResultTaken        = "taken"
-	ResultOver         = "over"
-	ResultExpired      = "expired"
-	resultCancelled    = "cancelled"
-	resultBusy         = "busy"
-	resultUnavailable  = "unavailable"
+	ResultIssued          = "issued"
+	ResultNotFollowing    = "not_following"
+	ResultTooNew          = "too_new"
+	ResultTooFewFollowers = "too_few_followers"
+	ResultTaken           = "taken"
+	ResultOver            = "over"
+	ResultExpired         = "expired"
+	resultCancelled       = "cancelled"
+	resultBusy            = "busy"
+	resultUnavailable     = "unavailable"
 )
 
 // finish sends the browser to the site's bonus page with the outcome, and the key if one was issued, in the fragment: a

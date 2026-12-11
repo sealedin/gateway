@@ -24,13 +24,14 @@ const (
 	clientIDEnv     = "SEALEDIN_X_CLIENT_ID"
 	clientSecretEnv = "SEALEDIN_X_CLIENT_SECRET" //nolint:gosec // the variable's name, not a credential
 
-	defaultListen  = ":8480"
-	defaultAccount = "sealedinai"
-	defaultSite    = "https://sealedin.ai"
-	defaultBudget  = 10
-	defaultRPM     = 20
-	defaultMaxKeys = 100
-	defaultMinAge  = 30 * 24 * time.Hour
+	defaultListen       = ":8480"
+	defaultAccount      = "sealedinai"
+	defaultSite         = "https://sealedin.ai"
+	defaultBudget       = 10
+	defaultRPM          = 20
+	defaultMaxKeys      = 100
+	defaultMinAge       = 180 * 24 * time.Hour
+	defaultMinFollowers = 10
 
 	callTimeout    = 10 * time.Second
 	headerTimeout  = 5 * time.Second
@@ -62,6 +63,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	flags.IntVar(&cfg.RPMLimit, "rpm", defaultRPM, "requests a minute one bonus key may make")
 	flags.IntVar(&cfg.MaxKeys, "max-keys", defaultMaxKeys, "bonuses to give before the promotion ends")
 	flags.DurationVar(&cfg.MinAccountAge, "min-account-age", defaultMinAge, "younger X accounts get nothing")
+	flags.IntVar(&cfg.MinFollowers, "min-followers", defaultMinFollowers, "X accounts with fewer followers get nothing")
 	if err := flags.Parse(args); err != nil {
 		return exitUsage
 	}
