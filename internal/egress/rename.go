@@ -56,7 +56,7 @@ func renameStream(w io.Writer, body io.Reader, name []byte) error {
 			}
 		}
 		if err != nil {
-			if err == io.EOF { //nolint:errorlint // ReadBytes returns the sentinel itself
+			if err == io.EOF {
 				return nil
 			}
 			return err

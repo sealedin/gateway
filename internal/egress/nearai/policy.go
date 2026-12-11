@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -81,10 +82,8 @@ func (p Policy) Validate() error {
 			return fmt.Errorf("nearai: policy value %q is not %d hex bytes", value, size)
 		}
 	}
-	for _, id := range p.KeyProviders {
-		if id == "" {
-			return errors.New("nearai: policy key provider is empty")
-		}
+	if slices.Contains(p.KeyProviders, "") {
+		return errors.New("nearai: policy key provider is empty")
 	}
 	return p.GPU.Validate()
 }
@@ -96,10 +95,8 @@ func (p Policy) checkQuote(r *tdx.Report) error {
 	}
 	got := Guest{MRTD: hex.EncodeToString(r.MRTD[:]), RTMR0: hex.EncodeToString(r.RTMR[0][:]),
 		RTMR1: hex.EncodeToString(r.RTMR[1][:]), RTMR2: hex.EncodeToString(r.RTMR[2][:])}
-	for _, g := range p.Guests {
-		if g == got {
-			return nil
-		}
+	if slices.Contains(p.Guests, got) {
+		return nil
 	}
 	return fmt.Errorf("%w: guest mrtd %s rtmr0 %s rtmr1 %s rtmr2 %s", tdx.ErrUnpinnedMeasurement, got.MRTD, got.RTMR0,
 		got.RTMR1, got.RTMR2)

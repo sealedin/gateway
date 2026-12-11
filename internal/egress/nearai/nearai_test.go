@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,13 +107,13 @@ type event struct {
 }
 
 func (e *enclave) events() ([]event, []byte) {
-	kms, _ := json.Marshal(map[string]string{"name": "kms", "id": e.kms})
+	kms := []byte(`{"name":"kms","id":"` + e.kms + `"}`)
 	events := []event{
 		{IMR: 0, Type: 1, Event: "boot", Digest: strings.Repeat("00", 48)},
 		{IMR: 3, Type: 0x08000001, Event: "app-id", Payload: e.appID},
 		{IMR: 3, Type: 0x08000001, Event: "key-provider", Payload: hex.EncodeToString(kms)},
 	}
-	rtmr3 := make([]byte, 48)
+	var rtmr3 [48]byte
 	for i, ev := range events {
 		if ev.IMR != 3 {
 			continue
@@ -122,10 +123,9 @@ func (e *enclave) events() ([]event, []byte) {
 		data = append(append(data, ":"+ev.Event+":"...), payload...)
 		digest := sha512.Sum384(data)
 		events[i].Digest = hex.EncodeToString(digest[:])
-		next := sha512.Sum384(append(rtmr3, digest[:]...))
-		rtmr3 = next[:]
+		rtmr3 = sha512.Sum384(slices.Concat(rtmr3[:], digest[:]))
 	}
-	return events, rtmr3
+	return events, rtmr3[:]
 }
 
 // stubWorld serves the enclaves' reports and stands in for the DCAP and GPU verifiers; a quote is its enclave's index.
@@ -145,7 +145,10 @@ func (w *stubWorld) FetchModelAttestations(context.Context, string, sdk.FetchOpt
 	out := sdk.FetchedModelAttestations{ClientBinding: sdk.ClientBinding{Nonce: w.nonce}}
 	for i, e := range w.enclaves {
 		events, _ := e.events()
-		log, _ := json.Marshal(events)
+		log, err := json.Marshal(events)
+		if err != nil {
+			return sdk.FetchedModelAttestations{}, err
+		}
 		a := sdk.Attestation{Nonce: w.nonce, IntelQuote: hex.EncodeToString([]byte{byte(i)}), EventLog: log, AppCompose: compose,
 			Signer:           sdk.SigningIdentity{SigningAlgo: sdk.Ed25519, SigningAddress: hex.EncodeToString(e.pub)},
 			SigningPublicKey: hex.EncodeToString(e.pub)}

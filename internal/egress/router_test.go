@@ -169,6 +169,7 @@ func TestNewRouterRefusesABrokenTable(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	_, err := egress.NewRouter(map[string]upstream.Provider{}, map[string][]upstream.Member{"m": {}}, time.Second, log)
 	require.Error(t, err)
-	_, err = egress.NewRouter(map[string]upstream.Provider{}, map[string][]upstream.Member{"m": {{Provider: "x", Model: "y"}}}, time.Second, log)
+	unwired := map[string][]upstream.Member{"m": {{Provider: "x", Model: "y"}}}
+	_, err = egress.NewRouter(map[string]upstream.Provider{}, unwired, time.Second, log)
 	require.Error(t, err)
 }

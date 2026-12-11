@@ -111,12 +111,23 @@ func wire(policyPath, apiKey string, logger *slog.Logger) (http.Handler, error) 
 	provider := chutes.NewProvider(policy.Hosts.API, apiKey, newClient(upstreamTimeout), catalog, attester)
 	logger.Info("egress policy loaded", "provider", policy.Provider, "api", policy.Hosts.API,
 		"reattest_interval", policy.ReattestInterval, "images", len(policy.Upstream.TDX.Images))
-	router, err := egress.NewRouter(map[string]upstream.Provider{gateway.Provider: provider}, gateway.Routes(),
+	router, err := egress.NewRouter(map[string]upstream.Provider{gateway.Provider: provider}, routes(),
 		egress.FirstTokenDeadline, logger)
 	if err != nil {
 		return nil, err
 	}
 	return egress.NewMux(router, gateway.MaxOutputTokens(), logger), nil
+}
+
+// routes is the measured routing table in the egress's own type.
+func routes() map[string][]upstream.Member {
+	table := make(map[string][]upstream.Member)
+	for id, members := range gateway.Routes() {
+		for _, m := range members {
+			table[id] = append(table[id], upstream.Member{Provider: m.Provider, Model: m.Model})
+		}
+	}
+	return table
 }
 
 // newClient talks only to the hosts the policy names: no proxy from the environment, no redirects.

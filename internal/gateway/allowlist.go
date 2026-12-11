@@ -10,8 +10,6 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
-
-	"github.com/sealedin/gateway/internal/egress/upstream"
 )
 
 // EgressBase is the only upstream the gateway may talk to; the egress pins the real hosts in its measured policy.
@@ -36,11 +34,17 @@ func ConfidentialModels() map[string]struct{} {
 	return models
 }
 
+// Member is one upstream model behind a served id. The egress has its own type for it: this package is linked into
+// services that must not depend on the egress.
+type Member struct {
+	Provider, Model string
+}
+
 // Routes is each id the egress serves with the upstream members behind it, in the order they are tried.
-func Routes() map[string][]upstream.Member {
-	routes := make(map[string][]upstream.Member)
+func Routes() map[string][]Member {
+	routes := make(map[string][]Member)
 	for id := range ConfidentialModels() {
-		routes[id] = []upstream.Member{{Provider: Provider, Model: id}}
+		routes[id] = []Member{{Provider: Provider, Model: id}}
 	}
 	return routes
 }
