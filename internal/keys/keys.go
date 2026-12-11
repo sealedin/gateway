@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/sealedin/gateway/internal/httpjson"
 	"github.com/sealedin/gateway/internal/usage"
@@ -53,6 +54,7 @@ type Service struct {
 	Operator string   // bearer the edge-only route requires
 	Models   []string // the measured catalog every key is scoped to
 	Logger   *slog.Logger
+	Now      func() time.Time // the clock of the stats period; nil means time.Now
 
 	rejected atomic.Int64 // bearer failures since start, logged so a probing client is visible
 	creditMu sync.Mutex   // a credit reads a key's budget, then writes it
@@ -72,6 +74,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/keys/{alias}", s.authed(s.lookup))
 	mux.HandleFunc("GET /v1/keys/token/{token}", s.authed(s.known))
 	mux.HandleFunc("POST /v1/keys/token/{token}/credits", s.authed(s.credit))
+	mux.HandleFunc("GET /v1/stats", s.authed(s.stats))
 }
 
 // authed answers 401 with no body unless the bearer equals the operator key; empty never matches empty.

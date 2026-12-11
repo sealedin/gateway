@@ -168,3 +168,32 @@ func TestIssueNamesTheKeyAndBlocksItWhenAsked(t *testing.T) {
 	require.Equal(t, "alice", info.Alias)
 	require.Zero(t, info.MaxBudgetUSD, "the first row stands: no second budget")
 }
+
+// A day split over pages comes back whole, and of a key only its figures and alias are read.
+func TestDailyActivityAddsUpPagesPerDay(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	for range 120 {
+		fake.Activity = append(fake.Activity,
+			testsupport.ActivityRow{Date: "2026-12-10", Model: "m", Token: "t1", Alias: "alice", Requests: 2, Failed: 1,
+				SpendUSD: 0.25, PromptTokens: 10, CompletionTokens: 1},
+			testsupport.ActivityRow{Date: "2026-12-09", Model: "n", Token: "t2", Requests: 1})
+	}
+	fake.Activity = append(fake.Activity, testsupport.ActivityRow{Date: "2026-12-08", Model: "m", Token: "t1", Requests: 7})
+	days, err := fake.Client(t).DailyActivity(t.Context(), "2026-12-09", "2026-12-10")
+	require.NoError(t, err)
+	require.Len(t, days, 2)
+	require.Equal(t, "2026-12-09", days[0].Date, "oldest first")
+	require.Equal(t, int64(120), days[0].Requests)
+	require.Empty(t, days[0].Keys["t2"].Alias)
+	day := days[1]
+	want := usage.Activity{Requests: 240, Failed: 120, SpendUSD: 30, PromptTokens: 1200, CompletionTokens: 120}
+	require.Equal(t, want, day.Activity)
+	require.Equal(t, usage.KeyActivity{Activity: want, Alias: "alice"}, *day.Keys["t1"])
+	require.Equal(t, want, day.Models["m"].Activity)
+	require.Equal(t, want, *day.Models["m"].Keys["t1"])
+	require.NotContains(t, day.Models, "hosted_vllm/m", "the served name, not the upstream one")
+	queries := fake.ActivityQueries()
+	require.Len(t, queries, 5)
+	require.Equal(t, testsupport.ActivityQuery{StartDate: "2026-12-09", EndDate: "2026-12-10", Page: 5, PageSize: 50}, queries[4])
+}

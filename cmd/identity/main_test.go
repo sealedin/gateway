@@ -87,6 +87,8 @@ func TestPublicMuxServesOnlyBootstrap(t *testing.T) {
 		{"private listener serves catalog", private, "/v1/catalog", http.StatusOK},
 		{"public has no key issuance", public, "/v1/keys/alice", http.StatusNotFound},
 		{"private listener guards key issuance", private, "/v1/keys/alice", http.StatusUnauthorized},
+		{"public has no stats", public, "/v1/stats", http.StatusNotFound},
+		{"private listener guards stats", private, "/v1/stats", http.StatusUnauthorized},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,7 +153,7 @@ func TestMeasuredTopologyStaysInSync(t *testing.T) {
 	// go to the service holding the fee payer, ahead of the prefix that would send them to the identity.
 	wantKeys := []caddyRoute{
 		{"sales:8476", []string{"/v1/keys/buy", "/v1/keys/recover", "/v1/keys/claim"}},
-		{"identity:8473", []string{"/v1/keys", "/v1/keys/*"}},
+		{"identity:8473", []string{"/v1/keys", "/v1/keys/*", "/v1/stats"}},
 	}
 	site := caddyBlock(t, text, "{$EDGE_DOMAIN}")
 	require.Equal(t, wantKeys, caddyRoutes(site))
