@@ -3,6 +3,7 @@ package nearai
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +17,43 @@ import (
 const (
 	chatPath = "/v1/chat/completions"
 	maxReply = 32 << 20
+	// maxRecord bounds one event of a stream: the relay is not trusted, and the SDK holds a whole event in memory.
+	maxRecord = 4 << 20
 )
+
+var errRecord = errors.New("nearai: a stream event exceeds the limit")
+
+// boundedEvents fails a stream whose event does not end within maxRecord bytes. An event ends at an empty line.
+type boundedEvents struct {
+	body    io.ReadCloser
+	pending int // bytes since the last empty line
+	line    int // bytes of the current line, carriage returns aside
+}
+
+func (b *boundedEvents) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	for _, c := range p[:n] {
+		b.pending++
+		switch c {
+		case '\n':
+			if b.line == 0 {
+				b.pending = 0
+			}
+			b.line = 0
+		case '\r':
+		default:
+			b.line++
+		}
+	}
+	if b.pending > maxRecord {
+		return n, errRecord
+	}
+	return n, err
+}
+
+func (b *boundedEvents) Close() error { return b.body.Close() }
+
+var errPath = errors.New("nearai: only chat completions are served")
 
 // Provider routes OpenAI-compatible requests to NEAR AI model enclaves, encrypted to the attested model key.
 type Provider struct {
@@ -32,8 +69,11 @@ func NewProvider(api, apiKey string, client *http.Client, attester *Attester) *P
 }
 
 // Invoke encrypts body to the model's verified key and returns the decrypted reply.
-func (p *Provider) Invoke(ctx context.Context, model, _ string, stream bool, body []byte,
+func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, body []byte,
 	call *upstream.Call) (*upstream.Reply, error) {
+	if path != chatPath {
+		return nil, fmt.Errorf("%w: %s", errPath, path)
+	}
 	attestStart := time.Now()
 	key, err := p.attester.Key(ctx, model)
 	call.AttestWait = time.Since(attestStart)
@@ -64,7 +104,7 @@ func (p *Provider) Invoke(ctx context.Context, model, _ string, stream bool, bod
 		return nil, &upstream.Error{Status: resp.StatusCode, Detail: fmt.Sprintf("withheld, %d bytes", n)}
 	}
 	if stream {
-		return &upstream.Reply{ContentType: "text/event-stream", Body: prepared.DecryptSSE(resp.Body)}, nil
+		return &upstream.Reply{ContentType: "text/event-stream", Body: prepared.DecryptSSE(&boundedEvents{body: resp.Body})}, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	wire, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))

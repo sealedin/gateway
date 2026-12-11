@@ -134,6 +134,9 @@ func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, 
 		if verified.SigningPublicKey == "" || (key != "" && verified.SigningPublicKey != key) {
 			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: reports do not vouch for one model key", i)
 		}
+		if verified.ModelName != "" && verified.ModelName != model {
+			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: it is for another model", i)
+		}
 		key = verified.SigningPublicKey
 	}
 	return sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: key}, nil

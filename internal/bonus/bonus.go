@@ -29,7 +29,7 @@ const (
 	cookieName = "bonus_oauth"
 	cookieTTL  = 10 * time.Minute
 
-	aliasPrefix    = "bonus-x-"
+	aliasPrefix    = operator.BonusAliasPrefix
 	aliasDomain    = "sealedin-bonus-x-v1"
 	aliasHashChars = 32 // 128 bits of the digest
 

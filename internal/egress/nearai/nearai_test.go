@@ -89,6 +89,7 @@ type enclave struct {
 	gpuErr   error
 	quoteErr error
 	noGPU    bool
+	served   string // the model the report says it is for
 }
 
 func newEnclave(t *testing.T, p nearai.Policy) *enclave {
@@ -151,7 +152,7 @@ func (w *stubWorld) FetchModelAttestations(context.Context, string, sdk.FetchOpt
 		}
 		a := sdk.Attestation{Nonce: w.nonce, IntelQuote: hex.EncodeToString([]byte{byte(i)}), EventLog: log, AppCompose: compose,
 			Signer:           sdk.SigningIdentity{SigningAlgo: sdk.Ed25519, SigningAddress: hex.EncodeToString(e.pub)},
-			SigningPublicKey: hex.EncodeToString(e.pub)}
+			SigningPublicKey: hex.EncodeToString(e.pub), ModelName: e.served}
 		if !e.noGPU {
 			payload := `{"nonce":"` + w.nonce + `","evidence_list":[{"arch":"HOPPER","certificate":"","evidence":""}]}`
 			a.NvidiaPayload = &payload
@@ -231,6 +232,7 @@ func TestAttesterRefuses(t *testing.T) {
 		{"other key service", func(_ *stubWorld, e *enclave) { e.kms = "beef" }, "key provider"},
 		{"no gpu evidence", func(_ *stubWorld, e *enclave) { e.noGPU = true }, "report 0"},
 		{"gpu refused", func(_ *stubWorld, e *enclave) { e.gpuErr = errors.New("nras") }, "report 0"},
+		{"another model's enclave", func(_ *stubWorld, e *enclave) { e.served = "org/other" }, "another model"},
 		{"second enclave refused", func(w *stubWorld, e *enclave) {
 			other := *e
 			other.appID = strings.Repeat("11", 20)
@@ -310,6 +312,31 @@ func TestInvokeRefusesAPlaintextReply(t *testing.T) {
 	var call upstream.Call
 	_, err := p.Invoke(t.Context(), model, "/v1/chat/completions", false, []byte(`{"model":"org/model","messages":[]}`), &call)
 	require.ErrorContains(t, err, "decrypt")
+}
+
+// The relay is not trusted: a stream event that never ends is cut off, not held in memory.
+func TestInvokeCutsAnEndlessStreamEvent(t *testing.T) {
+	p := provider(t, func(w http.ResponseWriter, _ *http.Request) {
+		chunk := []byte("data: " + strings.Repeat("a", 1<<20) + "\n")
+		for range 6 {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	})
+	var call upstream.Call
+	reply, err := p.Invoke(t.Context(), model, "/v1/chat/completions", true, []byte(`{"model":"org/model","stream":true}`), &call)
+	require.NoError(t, err)
+	defer func() { _ = reply.Body.Close() }()
+	_, err = io.ReadAll(reply.Body)
+	require.ErrorContains(t, err, "exceeds the limit")
+}
+
+func TestInvokeServesChatCompletionsOnly(t *testing.T) {
+	p := provider(t, func(http.ResponseWriter, *http.Request) { t.Error("the request left") })
+	var call upstream.Call
+	_, err := p.Invoke(t.Context(), model, "/v1/embeddings", false, []byte(`{"model":"org/model"}`), &call)
+	require.ErrorContains(t, err, "only chat completions")
 }
 
 func TestInvokeFailsClosedWithoutAVerifiedKey(t *testing.T) {

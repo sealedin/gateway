@@ -21,6 +21,7 @@ type member struct {
 	err     error
 	reply   string
 	hold    chan struct{} // a stream waits on it before its first byte
+	stall   chan struct{} // Invoke itself waits on it and does not watch the context
 	calls   int
 	seen    string
 	gotBody string
@@ -30,6 +31,9 @@ func (m *member) Invoke(ctx context.Context, model, _ string, _ bool, body []byt
 	m.calls++
 	m.seen, m.gotBody = model, string(body)
 	call.Instance = "i-" + model
+	if m.stall != nil {
+		<-m.stall
+	}
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -114,12 +118,20 @@ func TestRouterFailsOver(t *testing.T) {
 }
 
 func TestRouterKeepsTheRequestsOwnFault(t *testing.T) {
-	cheap, backup := &member{err: &upstream.Error{Status: http.StatusBadRequest}}, &member{reply: backupSSE}
-	_, _, err := invoke(t, classRouter(t, cheap, backup, time.Minute), classID, true)
-	refusal, ok := errors.AsType[*upstream.Error](err)
-	require.True(t, ok)
-	require.Equal(t, http.StatusBadRequest, refusal.Status)
-	require.Zero(t, backup.calls)
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity} {
+		cheap, backup := &member{err: &upstream.Error{Status: status}}, &member{reply: backupSSE}
+		_, _, err := invoke(t, classRouter(t, cheap, backup, time.Minute), classID, true)
+		refusal, ok := errors.AsType[*upstream.Error](err)
+		require.True(t, ok)
+		require.Equal(t, status, refusal.Status)
+		require.Zero(t, backup.calls)
+	}
+}
+
+func TestRouterCutsAnEndlessStreamLine(t *testing.T) {
+	cheap := &member{reply: "data: " + strings.Repeat("a", 9<<20)}
+	_, _, err := invoke(t, classRouter(t, cheap, &member{}, time.Minute), classID, true)
+	require.ErrorContains(t, err, "exceeds the limit")
 }
 
 func TestRouterLeavesASlowStart(t *testing.T) {
@@ -128,6 +140,17 @@ func TestRouterLeavesASlowStart(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, `"model":"b/backup-id"`)
 	require.Equal(t, "backup-id", call.Model)
+}
+
+// A member can wait on a round of attestation that ignores the context: the deadline still holds.
+func TestRouterLeavesAMemberStuckBeforeItsReply(t *testing.T) {
+	stall := make(chan struct{})
+	t.Cleanup(func() { close(stall) })
+	cheap, backup := &member{reply: cheapSSE, stall: stall}, &member{reply: backupSSE}
+	out, call, err := invoke(t, classRouter(t, cheap, backup, 20*time.Millisecond), classID, true)
+	require.NoError(t, err)
+	require.Contains(t, out, `"model":"b/backup-id"`)
+	require.Equal(t, upstream.Call{Provider: "b", Model: "backup-id", Instance: "i-backup-id"}, call)
 }
 
 func TestRouterWaitsForTheLastMember(t *testing.T) {
@@ -158,6 +181,15 @@ func TestRouterRenamesAPlainReply(t *testing.T) {
 	out, _, err := invoke(t, classRouter(t, cheap, &member{}, time.Minute), classID, false)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"id":"x","model":"a/cheap-id","choices":[]}`, out)
+}
+
+func TestRouterRenamesALongPlainReply(t *testing.T) {
+	content := strings.Repeat("a", 5<<20)
+	cheap := &member{reply: `{"model":"cheap-id","content":"` + content + `"}`}
+	out, _, err := invoke(t, classRouter(t, cheap, &member{}, time.Minute), classID, false)
+	require.NoError(t, err)
+	require.Contains(t, out, `"model":"a/cheap-id"`)
+	require.Contains(t, out, content)
 }
 
 func TestRouterRefusesAnUnknownModel(t *testing.T) {

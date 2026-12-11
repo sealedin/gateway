@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sealedin/gateway/internal/httpjson"
+	"github.com/sealedin/gateway/internal/operator"
 	"github.com/sealedin/gateway/internal/usage"
 )
 
@@ -20,7 +21,7 @@ const (
 	utcDay             = 24 * time.Hour
 	dateLayout         = "2006-01-02"
 	// bonusPrefix marks the alias of a key given away, not bought.
-	bonusPrefix = "bonus-x-"
+	bonusPrefix = operator.BonusAliasPrefix
 	// otherModel stands for every model name outside the catalog: a name a client typed is not echoed.
 	otherModel = "other"
 	sinceParam = "since"

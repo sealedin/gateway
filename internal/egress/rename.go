@@ -4,31 +4,32 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 )
 
+// maxReplyLine is the longest event of a stream that is renamed; a longer one passes as it came.
 const maxReplyLine = 4 << 20
 
 // renamed rewrites the model field of a reply to name, so a class answers with the member that served it. A chunk
-// that is not a JSON object passes unchanged.
-func renamed(body io.ReadCloser, stream bool, name string) io.ReadCloser {
+// that is not a JSON object passes unchanged. A reply that is not a stream is read whole: its provider has bounded it.
+func renamed(body io.ReadCloser, stream bool, name string) (io.ReadCloser, error) {
 	quoted, err := json.Marshal(name)
-	if err != nil { // a string always encodes
-		panic(err)
+	if err != nil {
+		return nil, fmt.Errorf("egress: member name: %w", err)
+	}
+	if !stream {
+		raw, readErr := io.ReadAll(body)
+		_ = body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("egress: read reply: %w", readErr)
+		}
+		return io.NopCloser(bytes.NewReader(renameObject(raw, quoted))), nil
 	}
 	pr, pw := io.Pipe()
-	go func() {
-		if stream {
-			_ = pw.CloseWithError(renameStream(pw, body, quoted))
-			return
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(body, maxReplyLine))
-		if readErr == nil {
-			_, readErr = pw.Write(renameObject(raw, quoted))
-		}
-		_ = pw.CloseWithError(readErr)
-	}()
-	return &renamedBody{PipeReader: pr, body: body}
+	go func() { _ = pw.CloseWithError(renameStream(pw, body, quoted)) }()
+	return &renamedBody{PipeReader: pr, body: body}, nil
 }
 
 type renamedBody struct {
@@ -45,7 +46,7 @@ func (b *renamedBody) Close() error {
 func renameStream(w io.Writer, body io.Reader, name []byte) error {
 	reader := bufio.NewReaderSize(body, bufio.MaxScanTokenSize)
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := readLine(reader)
 		if payload, ok := bytes.CutPrefix(line, []byte("data: ")); ok && len(line) <= maxReplyLine {
 			trimmed := bytes.TrimRight(payload, "\r\n")
 			line = append(append([]byte("data: "), renameObject(trimmed, name)...), payload[len(trimmed):]...)
@@ -56,10 +57,27 @@ func renameStream(w io.Writer, body io.Reader, name []byte) error {
 			}
 		}
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err
+		}
+	}
+}
+
+var errLongLine = errors.New("egress: a stream line exceeds the limit")
+
+// readLine is ReadBytes('\n') that refuses a line over twice maxReplyLine, so an upstream cannot fill the memory.
+func readLine(reader *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		part, err := reader.ReadSlice('\n')
+		line = append(line, part...)
+		if len(line) > 2*maxReplyLine {
+			return nil, errLongLine
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
 		}
 	}
 }

@@ -25,19 +25,21 @@ func Classes() []Class {
 	return []Class{
 		{ID: "qwen3.8-27b-uncensored", Members: []Member{
 			{Provider: Provider, Model: chutesQwenUncensored},
-			{Provider: ProviderNearAI, Model: "Qwen/Qwen3.8-27B-abliterated"},
+			{Provider: ProviderNearAI, Model: nearAIQwenAbliterated},
 		}},
 		{ID: "deepseek-v4.1-flash-uncensored", Members: []Member{
 			{Provider: Provider, Model: chutesDeepSeekUncensored},
-			{Provider: ProviderNearAI, Model: "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"},
+			{Provider: ProviderNearAI, Model: nearAIDeepSeekAbliterated},
 		}},
 	}
 }
 
-// The Chutes members of the classes.
+// The members of the classes: Chutes, then NEAR AI.
 const (
-	chutesQwenUncensored     = "orcarouter/Qwen3.8-27B-Uncensored-TEE"
-	chutesDeepSeekUncensored = "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+	chutesQwenUncensored      = "orcarouter/Qwen3.8-27B-Uncensored-TEE"
+	chutesDeepSeekUncensored  = "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+	nearAIQwenAbliterated     = "Qwen/Qwen3.8-27B-abliterated"
+	nearAIDeepSeekAbliterated = "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
 )
 
 // NearAIListSource and NearAIListAsOf date the NEAR AI list of gateway/nearai-prices.yaml.
@@ -52,9 +54,9 @@ const (
 //nolint:mnd // price sheet: the literals are the data
 func nearAIList() map[string]listed {
 	return map[string]listed{
-		"Qwen/Qwen3.8-27B-abliterated": {
-			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: maxOutputQwen},
-		"deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated": {
+		nearAIQwenAbliterated: {
+			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: 65_536},
+		nearAIDeepSeekAbliterated: {
 			Price: Price{InputMicroUSDPerMTok: 300_000, OutputMicroUSDPerMTok: 1_200_000}},
 	}
 }

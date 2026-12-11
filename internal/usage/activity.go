@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -15,6 +16,8 @@ const (
 	activityPageSize = 50
 	// maxActivityPages bounds one read: a period that needs more is refused, not half-read.
 	maxActivityPages = 2000
+	// activityBudget bounds the time of one read, however many pages it takes.
+	activityBudget = 30 * time.Second
 )
 
 // Activity is the additive figures of some requests.
@@ -127,6 +130,8 @@ func (m *ModelActivity) merge(group activityModelGroup) {
 // come back on several pages, each with a part of its figures, so the pages are added up.
 func (g *Gateway) DailyActivity(ctx context.Context, start, end string) ([]DayActivity, error) {
 	const path = "/user/daily/activity"
+	ctx, cancel := context.WithTimeout(ctx, activityBudget)
+	defer cancel()
 	days := map[string]*DayActivity{}
 	for page := 1; ; page++ {
 		if page > maxActivityPages {

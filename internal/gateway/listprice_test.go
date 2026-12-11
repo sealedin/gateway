@@ -96,11 +96,17 @@ func TestClassMembersRunCheapestFirst(t *testing.T) {
 	var chutes, nearai listSheet
 	decodeYAML(t, "chutes-prices.yaml", &chutes)
 	decodeYAML(t, "nearai-prices.yaml", &nearai)
+	lists := map[string]listSheet{gateway.Provider: chutes, gateway.ProviderNearAI: nearai}
+	listedOf := func(member gateway.Member) listEntry {
+		entry, ok := lists[member.Provider].Models[member.Model]
+		require.True(t, ok, "%s is not on the %s list", member.Model, member.Provider)
+		return entry
+	}
 	for _, class := range gateway.Classes() {
 		require.GreaterOrEqual(t, len(class.Members), 2, class.ID)
-		first := chutes.Models[class.Members[0].Model]
+		first := listedOf(class.Members[0])
 		for _, member := range class.Members[1:] {
-			next := nearai.Models[member.Model]
+			next := listedOf(member)
 			require.Equal(t, next.Input, higher(t, first.Input, next.Input), "%s input", class.ID)
 			require.Equal(t, next.Output, higher(t, first.Output, next.Output), "%s output", class.ID)
 		}

@@ -67,8 +67,11 @@ func (r *Router) Invoke(ctx context.Context, model, path string, stream bool, bo
 		reply, err = r.try(ctx, member, path, stream, body, &attempt, !last)
 		*call = attempt
 		if err == nil {
-			if len(members) > 1 {
-				reply.Body = renamed(reply.Body, stream, member.Name())
+			if len(members) == 1 {
+				return reply, nil
+			}
+			if reply.Body, err = renamed(reply.Body, stream, member.Name()); err != nil {
+				return nil, err
 			}
 			return reply, nil
 		}
@@ -82,43 +85,71 @@ func (r *Router) Invoke(ctx context.Context, model, path string, stream bool, bo
 }
 
 // try runs one member. With a deadline, the reply's first bytes must arrive in time; they are handed back in front of
-// the rest, and the attempt's context lives until the reply is closed.
+// the rest, and the attempt's context lives until the reply is closed. The member runs aside, so the deadline holds
+// even while it waits on something that does not watch the context, such as a round of attestation.
 func (r *Router) try(ctx context.Context, member upstream.Member, path string, stream bool, body []byte,
 	call *upstream.Call, deadline bool) (*upstream.Reply, error) {
 	body, err := withModel(body, member.Model)
 	if err != nil {
 		return nil, err
 	}
+	provider := r.providers[member.Provider]
 	if !stream || !deadline {
-		return r.providers[member.Provider].Invoke(ctx, member.Model, path, stream, body, call)
+		return provider.Invoke(ctx, member.Model, path, stream, body, call)
 	}
 	attemptCtx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(r.deadline, cancel)
-	reply, err := r.providers[member.Provider].Invoke(attemptCtx, member.Model, path, stream, body, call)
-	if err == nil {
-		buf := make([]byte, firstChunk)
-		var n int
-		n, err = reply.Body.Read(buf)
-		if n > 0 {
-			err = nil
-			reply.Body = &startedBody{Reader: io.MultiReader(bytes.NewReader(buf[:n]), reply.Body), body: reply.Body, cancel: cancel}
-		} else {
-			_ = reply.Body.Close()
-			if err == nil || errors.Is(err, io.EOF) {
-				err = errEmptyStream
-			}
+	attempt := *call // the member's own copy: an abandoned attempt may still write to it
+	done := make(chan started, 1)
+	go func() {
+		reply, startErr := start(attemptCtx, cancel, provider, member.Model, path, body, &attempt)
+		done <- started{reply: reply, err: startErr}
+	}()
+	timer := time.NewTimer(r.deadline)
+	defer timer.Stop()
+	select {
+	case res := <-done:
+		*call = attempt
+		if res.err != nil {
+			cancel()
+			return nil, res.err
 		}
+		return res.reply, nil
+	case <-timer.C:
+		err = errSlowStart
+	case <-ctx.Done():
+		err = ctx.Err()
 	}
-	if !timer.Stop() && ctx.Err() == nil { // the deadline fired: whatever came back, this member was too slow
-		if err == nil {
-			_ = reply.Body.Close()
+	cancel()
+	go func() { // whatever the abandoned attempt brings back is closed unread
+		if res := <-done; res.err == nil {
+			_ = res.reply.Body.Close()
 		}
-		return nil, errSlowStart
-	}
+	}()
+	return nil, err
+}
+
+type started struct {
+	reply *upstream.Reply
+	err   error
+}
+
+// start invokes a member and waits for the first bytes of its stream.
+func start(ctx context.Context, cancel context.CancelFunc, provider upstream.Provider, model, path string, body []byte,
+	call *upstream.Call) (*upstream.Reply, error) {
+	reply, err := provider.Invoke(ctx, model, path, true, body, call)
 	if err != nil {
-		cancel()
 		return nil, err
 	}
+	buf := make([]byte, firstChunk)
+	n, err := reply.Body.Read(buf)
+	if n == 0 {
+		_ = reply.Body.Close()
+		if err == nil || errors.Is(err, io.EOF) {
+			err = errEmptyStream
+		}
+		return nil, err
+	}
+	reply.Body = &startedBody{Reader: io.MultiReader(bytes.NewReader(buf[:n]), reply.Body), body: reply.Body, cancel: cancel}
 	return reply, nil
 }
 
@@ -138,7 +169,10 @@ func (b *startedBody) Close() error {
 // failsOver tells a failure of the member from a fault of the request, which the next member would only repeat.
 func failsOver(err error) bool {
 	if refusal, ok := errors.AsType[*upstream.Error](err); ok {
-		return refusal.Status != http.StatusBadRequest
+		switch refusal.Status {
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+			return false
+		}
 	}
 	return true
 }
