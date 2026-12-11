@@ -1,5 +1,5 @@
-# golang:1.27.4-alpine by index digest; scripts/check-image-pins.sh rejects any tag (docs/litellm-pin.md).
-FROM golang@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+# golang:1.27.5-alpine by index digest; scripts/check-image-pins.sh rejects any tag (docs/litellm-pin.md).
+FROM golang@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 # Dependencies are pinned by go.sum; download them in their own cached layer.
