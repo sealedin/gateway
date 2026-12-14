@@ -16,6 +16,8 @@ purpose: The follower bonus: a one-time key for X accounts that follow ours, how
 4. The alias is `bonus-x-` and 128 bits of a SHA-256 over the X account id. If the gateway knows the alias, the bonus was taken. Otherwise the gateway issues the key and the alias goes into the ledger file.
 5. Every outcome ends in a redirect to the site's `/bonus` page with `#result=<outcome>` and, once, `&key=<key>`. A fragment reaches no server and no log; the page takes it out of the address before its analytics load and shows the key, once. Outcomes: `issued`, `not_following`, `too_new`, `too_few_followers`, `taken`, `over`, `expired`, `cancelled`, `busy`, `unavailable`.
 
+`GET /x/terms` is public and read-only. It returns the promotion as this process enforces it, so the site shows these values instead of typing them: `{"account", "budget_usd", "rpm_limit", "max_keys", "keys_left", "min_account_age_days", "min_followers"}`. `keys_left` is `-max-keys` less the ledger's count. The reply names no visitor, alias or key, is never cached, and is readable from the site's origin (`-site`) only. `-min-account-age` is reported in whole days, rounded down.
+
 Nothing is stored per visitor. The gateway holds the alias, so one X account gets one key however often it signs in, and the gateway's records name no account, though anyone holding them can test a known account id against them.
 
 ## Limits

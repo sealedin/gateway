@@ -256,3 +256,41 @@ func TestPromotionEndsAtTheCapAcrossRestarts(t *testing.T) {
 		t.Fatalf("start after the cap: %v", outcome)
 	}
 }
+
+// The site reads the promotion's terms from the service that enforces them, so it never types them itself.
+func TestTermsAreTheEnforcedLimits(t *testing.T) {
+	w := newWorld(t, 2)
+	terms := func() (map[string]any, http.Header) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		w.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x/terms", http.NoBody))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("terms: status %d", rec.Code)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body, rec.Header()
+	}
+	body, header := terms()
+	want := map[string]any{"account": testAccount, "budget_usd": 10.0, "rpm_limit": 20.0, "max_keys": 2.0, "keys_left": 2.0,
+		"min_account_age_days": 30.0, "min_followers": 10.0}
+	if len(body) != len(want) {
+		t.Errorf("terms carry %v, want the fields of %v", body, want)
+	}
+	for field, value := range want {
+		if body[field] != value {
+			t.Errorf("%s = %v, want %v", field, body[field], value)
+		}
+	}
+	if got := header.Get("Access-Control-Allow-Origin"); got != "https://site.example" {
+		t.Errorf("the site cannot read the terms: allowed origin %q", got)
+	}
+	if rec := w.claim(); rec.Code != http.StatusSeeOther {
+		t.Fatalf("claim: status %d", rec.Code)
+	}
+	if body, _ = terms(); body["keys_left"] != 1.0 {
+		t.Errorf("keys_left after one bonus = %v, want 1", body["keys_left"])
+	}
+}
