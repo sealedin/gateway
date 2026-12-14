@@ -18,12 +18,14 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/sealedin/gateway/internal/httpjson"
 	"github.com/sealedin/gateway/internal/operator"
 )
 
 const (
 	startRoute    = "/x/start"
 	callbackRoute = "/x/callback"
+	termsRoute    = "/x/terms"
 	resultPath    = "/bonus" // the site page that reads the outcome from the fragment
 
 	cookieName = "bonus_oauth"
@@ -72,6 +74,31 @@ func New(cfg Config, x *X, keys *operator.Client, ledger *Ledger, logger *slog.L
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+startRoute, s.start)
 	mux.HandleFunc("GET "+callbackRoute, s.callback)
+	mux.HandleFunc("GET "+termsRoute, s.terms)
+}
+
+const day = 24 * time.Hour
+
+// Terms is the promotion as the service enforces it, for the site to show: each value is the one a claim is held to.
+type Terms struct {
+	Account           string  `json:"account"`
+	BudgetUSD         float64 `json:"budget_usd"`
+	RPMLimit          int     `json:"rpm_limit"`
+	MaxKeys           int     `json:"max_keys"`
+	KeysLeft          int     `json:"keys_left"`
+	MinAccountAgeDays int     `json:"min_account_age_days"`
+	MinFollowers      int     `json:"min_followers"`
+}
+
+// terms tells the site's pages the promotion. It names no visitor and no key, only the limits and how many bonuses remain.
+func (s *Service) terms(w http.ResponseWriter, _ *http.Request) {
+	header := w.Header()
+	header.Set("Access-Control-Allow-Origin", s.cfg.SiteURL)
+	header.Set("Vary", "Origin")
+	header.Set("Cache-Control", "no-store")
+	httpjson.Write(w, http.StatusOK, Terms{Account: s.cfg.Account, BudgetUSD: s.cfg.BudgetUSD, RPMLimit: s.cfg.RPMLimit,
+		MaxKeys: s.cfg.MaxKeys, KeysLeft: max(0, s.cfg.MaxKeys-s.ledger.Count()),
+		MinAccountAgeDays: int(s.cfg.MinAccountAge / day), MinFollowers: s.cfg.MinFollowers})
 }
 
 func (s *Service) redirectURI() string { return s.cfg.PublicURL + callbackRoute }
