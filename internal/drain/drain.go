@@ -17,11 +17,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sealedin/gateway/internal/limits"
 )
 
 // MaxBodyBytes bounds a request before it reaches LiteLLM, which reads an unauthenticated body into memory: room for a
 // model's whole context plus images, a judgment and not a measurement.
-const MaxBodyBytes = 32 << 20
+const MaxBodyBytes = limits.RequestBodyBytes
 
 // MaxInFlightBodyBytes bounds all running requests' bodies together, since any key passes the per-key limit: LiteLLM must not
 // run out of memory on a tdx.medium's 4 GB. A body of unknown length counts as MaxBodyBytes.

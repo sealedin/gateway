@@ -29,7 +29,7 @@ Served by `cmd/sales` on the TLS site only. `Authorization: Bearer <existing key
 
 The `reason` values on a 409 are `below_minimum` (the text says "below the 5 USD minimum"), `revoked`, `credited_elsewhere` and `target_gone`.
 
-CORS is the edge's, for `POST /v1/keys/claim` and `GET /v1/catalog` only: origin `https://sealedin.ai`, methods GET and POST, headers `content-type` and `authorization`, with `Retry-After` exposed. Any other origin gets no allow header. x402 buy has no CORS.
+CORS is the edge's, for `POST /v1/keys/claim` and the three public reads `GET /v1/catalog`, `GET /v1/quote` and `GET /v1/tls` only: origin `https://sealedin.ai`, methods GET and POST, headers `content-type` and `authorization`, with `Retry-After` exposed. Any other origin gets no allow header. x402 buy has no CORS.
 
 ## What counts as paid
 

@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -283,8 +285,10 @@ func TestMeasuredCatalogEqualsPriceSheet(t *testing.T) {
 		in, out := price.USDPerMTok()
 		route := gateway.Routes()[m.UpstreamID]
 		require.NotEmpty(t, route, m.UpstreamID)
+		// The name, kind and limits are held by TestCatalogDescribesEveryModel.
 		want := gateway.CatalogModel{ID: route[0].Provider + "/" + m.UpstreamID, InputUSDPerMTok: in,
-			OutputUSDPerMTok: out, Provider: route[0].Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID}
+			OutputUSDPerMTok: out, Provider: route[0].Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID,
+			Name: m.Name, Uncensored: m.Uncensored, MaxInputTokens: m.MaxInputTokens, MaxOutputTokens: m.MaxOutputTokens}
 		for _, class := range gateway.Classes() {
 			if class.ID != m.UpstreamID {
 				continue
@@ -346,6 +350,7 @@ func TestMaxOutputTokensAgree(t *testing.T) {
 		require.Equal(t, limits[upstream], list.Models[upstream].Max, upstream)
 		require.Positive(t, entry.Info.MaxInputTokens, upstream)
 		require.Equal(t, list.Models[upstream].Context, entry.Info.MaxInputTokens, upstream)
+		require.Equal(t, gateway.MaxInputTokens()[upstream], entry.Info.MaxInputTokens, upstream)
 		require.Contains(t, gateway.ConfidentialModels(), upstream)
 	}
 }
@@ -387,4 +392,78 @@ func TestGuardArithmeticUsesTheMeasuredConfig(t *testing.T) {
 		return
 	}
 	t.Fatal("Kimi-K3 is gone from the config")
+}
+
+// The catalog is where a page reads a model's name, kind and limits, so every sold id carries them.
+func TestCatalogDescribesEveryModel(t *testing.T) {
+	t.Parallel()
+	catalog := gateway.MeasuredCatalog()
+	uncensored := []string{}
+	names := map[string]bool{}
+	for _, m := range catalog.Models {
+		require.NotEmpty(t, m.Name, m.ID)
+		require.False(t, names[m.Name], "two models named %s", m.Name)
+		names[m.Name] = true
+		require.Equal(t, gateway.MaxOutputTokens()[m.UpstreamID], m.MaxOutputTokens, m.ID)
+		require.Equal(t, gateway.MaxInputTokens()[m.UpstreamID], m.MaxInputTokens, m.ID)
+		require.Positive(t, m.MaxInputTokens, m.ID)
+		if m.Uncensored {
+			uncensored = append(uncensored, m.ID)
+		}
+	}
+	require.Equal(t, []string{"chutes/coder3101/gemma-4-31B-it-heretic-TEE", "chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
+		"deepseek-v4.1-flash-uncensored", "qwen3.8-27b-uncensored"}, uncensored)
+	require.Equal(t, "Gemma-4-31B Heretic", catalog.Models[slices.IndexFunc(catalog.Models, func(m gateway.CatalogModel) bool {
+		return m.ID == "chutes/coder3101/gemma-4-31B-it-heretic-TEE"
+	})].Name)
+}
+
+// Each upstream's list is named with its own date; the older pair of fields keeps naming the first.
+func TestCatalogNamesEveryList(t *testing.T) {
+	t.Parallel()
+	catalog := gateway.MeasuredCatalog()
+	require.Equal(t, []gateway.PriceList{
+		{Provider: gateway.ProviderChutes, URL: gateway.ListSource, AsOf: gateway.ListAsOf},
+		{Provider: gateway.ProviderNearAI, URL: gateway.NearAIListSource, AsOf: gateway.NearAIListAsOf},
+	}, catalog.ListSources)
+	providers := map[string]bool{}
+	for _, m := range catalog.Models {
+		for _, member := range m.Members {
+			providers[member.Provider] = true
+		}
+		if len(m.Members) == 0 {
+			providers[m.Provider] = true
+		}
+	}
+	for _, l := range catalog.ListSources {
+		require.True(t, providers[l.Provider], l.Provider)
+	}
+	require.Len(t, catalog.ListSources, len(providers), "every upstream that serves a model names its list")
+}
+
+// The published limits are the enforced ones. Two of them are enforced by measured files Go does not import, the edge
+// table and the egress policies, so those files are read here.
+func TestCatalogLimitsAreTheEnforcedOnes(t *testing.T) {
+	t.Parallel()
+	got := gateway.MeasuredCatalog().Limits
+	require.Equal(t, gateway.Limits{MinPurchaseUSD: 5, RequestsPerMinute: 60, ParallelRequests: 10,
+		RequestBodyBytes: 32 << 20, CallTimeoutSeconds: 600, KeyRecoverWindowSeconds: 120, UpstreamReattestSeconds: 900}, got)
+
+	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
+	require.NoError(t, err)
+	size := regexp.MustCompile(`max_size (\d+)MiB`).FindAllStringSubmatch(string(caddyfile), -1)
+	require.Len(t, size, 1, "one body limit at the edge")
+	mib, err := strconv.Atoi(size[0][1])
+	require.NoError(t, err)
+	require.Equal(t, got.RequestBodyBytes, mib<<20)
+
+	for _, name := range []string{"policy.yaml", "nearai-policy.yaml"} {
+		var policy struct {
+			ReattestInterval time.Duration `yaml:"reattest_interval"`
+		}
+		raw, readErr := os.ReadFile(filepath.Join("..", "..", "egress", name))
+		require.NoError(t, readErr)
+		require.NoError(t, yaml.Unmarshal(raw, &policy))
+		require.Equal(t, time.Duration(got.UpstreamReattestSeconds)*time.Second, policy.ReattestInterval, name)
+	}
 }

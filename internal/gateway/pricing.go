@@ -29,6 +29,19 @@ const (
 	maxOutputErgo        = 131072
 )
 
+// The Chutes models sold on their own.
+const (
+	chutesGLM                = "zai-org/GLM-5.2-TEE"
+	chutesKimi               = "moonshotai/Kimi-K3-TEE"
+	chutesErgo               = "Amazon-FMR/Ergo-TEE"
+	chutesGLMFlashUncensored = "dealignai/GLM-5.3-Flash-UNCENSORED-TEE"
+	chutesGemmaHeretic       = "coder3101/gemma-4-31B-it-heretic-TEE"
+	chutesQwen4              = "Qwen/Qwen4-35B-A3B-TEE"
+	chutesGemma26            = "google/gemma-4-26B-A4B-it-TEE"
+	chutesGemmaTurbo         = "google/gemma-4-31B-turbo-TEE"
+	chutesInkling            = "thinkingmachines/Inkling-2-Mini-TEE"
+)
+
 // MaxOutputTokens is the output limit of each id the egress serves: a model's own, a class's lowest among its
 // members. LiteLLM reserves against it, and the egress clamps every request to it, so a larger max_tokens cannot overrun.
 func MaxOutputTokens() map[string]int {
@@ -42,18 +55,18 @@ func MaxOutputTokens() map[string]int {
 // chutesMaxOutput is each Chutes model's max_output_length on the list gateway/chutes-prices.yaml names with its date.
 func chutesMaxOutput() map[string]int {
 	return map[string]int{
-		"zai-org/GLM-5.2-TEE":                    maxOutputGLM,
-		"moonshotai/Kimi-K3-TEE":                 maxOutputKimi,
-		chutesQwen:                               maxOutputQwen,
-		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE": maxOutputGLMFlash,
-		chutesDeepSeekUncensored:                 maxOutputDeepSeekV41,
-		chutesQwenUncensored:                     maxOutputQwen,
-		"coder3101/gemma-4-31B-it-heretic-TEE":   maxOutputGemma,
-		"Qwen/Qwen4-35B-A3B-TEE":                 maxOutputQwen,
-		"google/gemma-4-26B-A4B-it-TEE":          maxOutputGemma,
-		"google/gemma-4-31B-turbo-TEE":           maxOutputGemma,
-		"thinkingmachines/Inkling-2-Mini-TEE":    maxOutputInkling,
-		"Amazon-FMR/Ergo-TEE":                    maxOutputErgo,
+		chutesGLM:                maxOutputGLM,
+		chutesKimi:               maxOutputKimi,
+		chutesQwen:               maxOutputQwen,
+		chutesGLMFlashUncensored: maxOutputGLMFlash,
+		chutesDeepSeekUncensored: maxOutputDeepSeekV41,
+		chutesQwenUncensored:     maxOutputQwen,
+		chutesGemmaHeretic:       maxOutputGemma,
+		chutesQwen4:              maxOutputQwen,
+		chutesGemma26:            maxOutputGemma,
+		chutesGemmaTurbo:         maxOutputGemma,
+		chutesInkling:            maxOutputInkling,
+		chutesErgo:               maxOutputErgo,
 	}
 }
 
@@ -105,18 +118,18 @@ func microUSDPerMTok(costPerToken string) (uint64, error) {
 //nolint:mnd // price sheet: the literals are the data
 func listPrices() map[string]Price {
 	return map[string]Price{
-		"zai-org/GLM-5.2-TEE":                    {InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
-		"moonshotai/Kimi-K3-TEE":                 {InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
-		chutesQwen:                               {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_250_000},
-		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
-		chutesDeepSeekUncensored:                 {InputMicroUSDPerMTok: 350_000, OutputMicroUSDPerMTok: 1_400_000},
-		chutesQwenUncensored:                     {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_500_000},
-		"coder3101/gemma-4-31B-it-heretic-TEE":   {InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
-		"Qwen/Qwen4-35B-A3B-TEE":                 {InputMicroUSDPerMTok: 29_000, OutputMicroUSDPerMTok: 175_000},
-		"google/gemma-4-26B-A4B-it-TEE":          {InputMicroUSDPerMTok: 32_000, OutputMicroUSDPerMTok: 117_000},
-		"google/gemma-4-31B-turbo-TEE":           {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
-		"thinkingmachines/Inkling-2-Mini-TEE":    {InputMicroUSDPerMTok: 24_100, OutputMicroUSDPerMTok: 96_500},
-		"Amazon-FMR/Ergo-TEE":                    {InputMicroUSDPerMTok: 850_000, OutputMicroUSDPerMTok: 2_650_000},
+		chutesGLM:                {InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
+		chutesKimi:               {InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
+		chutesQwen:               {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_250_000},
+		chutesGLMFlashUncensored: {InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
+		chutesDeepSeekUncensored: {InputMicroUSDPerMTok: 350_000, OutputMicroUSDPerMTok: 1_400_000},
+		chutesQwenUncensored:     {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_500_000},
+		chutesGemmaHeretic:       {InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
+		chutesQwen4:              {InputMicroUSDPerMTok: 29_000, OutputMicroUSDPerMTok: 175_000},
+		chutesGemma26:            {InputMicroUSDPerMTok: 32_000, OutputMicroUSDPerMTok: 117_000},
+		chutesGemmaTurbo:         {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
+		chutesInkling:            {InputMicroUSDPerMTok: 24_100, OutputMicroUSDPerMTok: 96_500},
+		chutesErgo:               {InputMicroUSDPerMTok: 850_000, OutputMicroUSDPerMTok: 2_650_000},
 	}
 }
 

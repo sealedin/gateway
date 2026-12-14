@@ -12,6 +12,7 @@ import (
 	"github.com/gagliardetto/solana-go"
 	"golang.org/x/time/rate"
 
+	"github.com/sealedin/gateway/internal/limits"
 	"github.com/sealedin/gateway/internal/solanarpc"
 )
 
@@ -34,7 +35,7 @@ const (
 	// flood of recovery requests cannot starve purchases.
 	attemptsPerSecond = 0.5
 	attemptsBurst     = 10
-	recoverWindow     = 2 * time.Minute // how far a recovery proof's timestamp may be from now
+	recoverWindow     = limits.RecoverWindow // how far a recovery proof's timestamp may be from now
 	proofTTL          = 2 * recoverWindow
 	reconcileAfter    = claimTTL       // by then a transaction has landed or never will
 	failedPayerTTL    = 24 * time.Hour // a source whose transaction landed failed cost a fee; it does not get a second one

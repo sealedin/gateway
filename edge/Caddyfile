@@ -63,12 +63,14 @@
 	reverse_proxy @keyinfo gateway:4000
 }
 
-# The site's buy page calls these two routes from its own origin, and nothing else may; x402 buy has no browser caller.
+# The site's pages call these routes from their own origin, and nothing else may: the buy page claims a key, and every
+# page reads the signed catalog, the quote and the endorsement, which are public and self-authenticating. x402 buy has
+# no browser caller.
 (buyerpage) {
-	@buyerpaths path /v1/keys/claim /v1/catalog
+	@buyerpaths path /v1/keys/claim /v1/catalog /v1/quote /v1/tls
 	header @buyerpaths Vary Origin
 	@buyerorigin {
-		path /v1/keys/claim /v1/catalog
+		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls
 		header Origin https://sealedin.ai
 	}
 	header @buyerorigin {
@@ -79,7 +81,7 @@
 	}
 	@buyerpreflight {
 		method OPTIONS
-		path /v1/keys/claim /v1/catalog
+		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls
 		header Origin https://sealedin.ai
 	}
 	respond @buyerpreflight 204

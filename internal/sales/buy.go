@@ -11,13 +11,14 @@ import (
 	"strings"
 
 	"github.com/sealedin/gateway/internal/httpjson"
+	"github.com/sealedin/gateway/internal/limits"
 	"github.com/sealedin/gateway/internal/usage"
 	"github.com/sealedin/gateway/internal/x402"
 )
 
 const (
-	minPurchaseUSD  = 5         // per purchase; per-day limits are deliberately not enforced here
-	baseUnitsPerUSD = 1_000_000 // USDC has six decimals and buys credits 1:1
+	minPurchaseUSD  = limits.MinPurchaseUSD // per purchase; per-day limits are deliberately not enforced here
+	baseUnitsPerUSD = 1_000_000             // USDC has six decimals and buys credits 1:1
 	fractionDigits  = len("000000")
 )
 

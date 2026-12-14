@@ -18,20 +18,23 @@ import (
 	"github.com/sealedin/gateway/internal/gateway"
 )
 
-const catalogTag = "sealedin-catalog-v2"
+const catalogTag = "sealedin-catalog-v3"
 
 // demoContent carries an ampersand in list_source: jq prints it raw, so the preimage must not HTML-escape.
 func demoContent() gateway.Catalog {
 	return gateway.Catalog{
-		ListAsOf:      "2026-11-03",
-		ListSource:    "https://example.test/list?a=1&b=<2>",
+		ListAsOf:   "2026-11-03",
+		ListSource: "https://example.test/list?a=1&b=<2>",
+		ListSources: []gateway.PriceList{{Provider: gateway.ProviderChutes, URL: "https://example.test/list?a=1&b=<2>",
+			AsOf: "2026-11-03"}},
+		Limits:        gateway.MeasuredLimits(),
 		MarkupPercent: 5,
 		PayTo:         "TreasuryAddress",
 		Networks:      []string{"solana:test"},
 		Asset:         "MintAddress",
 		Models: []gateway.CatalogModel{
 			{ID: "chutes/org/a-TEE", InputUSDPerMTok: "1.3125", OutputUSDPerMTok: "4.1475", Provider: gateway.ProviderChutes,
-				Tier: gateway.Tier, UpstreamID: "org/a-TEE"},
+				Tier: gateway.Tier, UpstreamID: "org/a-TEE", Name: "A", Uncensored: true, MaxInputTokens: 1000, MaxOutputTokens: 100},
 			{ID: "chutes/org/b-TEE", InputUSDPerMTok: "0.04095", OutputUSDPerMTok: "1.3125", Provider: gateway.ProviderChutes,
 				Tier: gateway.Tier, UpstreamID: "org/b-TEE"},
 		},
@@ -65,7 +68,9 @@ func TestCatalogMessageMatchesJq(t *testing.T) {
 	require.True(t, strings.HasPrefix(string(msg), catalogTag+"\x00"))
 	body := msg[len(catalogTag)+1:]
 	require.True(t, strings.HasPrefix(string(body), `{"asset":"MintAddress","fee_payer":"FeePayerAddress",`+
-		`"issued_at":1800000000,"list_as_of":"2026-11-03","list_source":"https://example.test/list?a=1&b=<2>",`))
+		`"issued_at":1800000000,"limits":{"call_timeout_seconds":600,`))
+	require.Contains(t, string(body), `"list_as_of":"2026-11-03","list_source":"https://example.test/list?a=1&b=<2>",`+
+		`"list_sources":[{"as_of":"2026-11-03","provider":"chutes","url":"https://example.test/list?a=1&b=<2>"}],`)
 	require.Contains(t, string(body), `"networks":["solana:test"],"pay_to":"TreasuryAddress","pubkey":`)
 	require.Contains(t, string(body), `"models":[{"id":"chutes/org/a-TEE","input_usd_per_mtok":"1.3125",`)
 

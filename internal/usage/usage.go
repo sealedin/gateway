@@ -27,7 +27,7 @@ const (
 	// MasterKeyPurpose labels that derivation for the agent.
 	MasterKeyPurpose = "litellm master key"
 	// DefaultRPMLimit is the rate limit of a key whose issuer names none.
-	DefaultRPMLimit = 60
+	DefaultRPMLimit = limits.DefaultRPM
 	// aliasField is LiteLLM's name for the key alias in bodies, replies and the /key/list filter.
 	aliasField = "key_alias"
 )
