@@ -46,9 +46,13 @@ type FakeGateway struct {
 	MasterKey string
 	SpendUSD  float64       // lifetime spend the stub reports for any key
 	Activity  []ActivityRow // what /user/daily/activity aggregates
+	// OmitListTotals drops total_pages and total_count from the unfiltered /key/list, as a changed gateway might.
+	OmitListTotals bool
 
 	mu              sync.Mutex
 	fail            map[string]bool // admin paths that answer 500, to play a gateway going down mid-flow
+	calls           map[string]int  // authorized requests served or failed, by admin path
+	refuseUpdate    map[string]bool // token hashes whose /key/update answers 500
 	lateMint        bool            // /key/generate lands its row, then answers 500: a reply lost after the work
 	raceAlias       bool            // the next alias lookup and alias check see nothing: a commit landing just after them
 	generated       []GenerateCall
@@ -147,6 +151,23 @@ func (g *FakeGateway) SetFail(path string, fail bool) {
 	g.fail[path] = fail
 }
 
+// Calls is how many authorized requests an admin path has received.
+func (g *FakeGateway) Calls(path string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.calls[path]
+}
+
+// RefuseUpdate makes /key/update answer 500 for one key, given raw or as its token hash, and serve the others.
+func (g *FakeGateway) RefuseUpdate(key string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.refuseUpdate == nil {
+		g.refuseUpdate = map[string]bool{}
+	}
+	g.refuseUpdate[usage.TokenHash(key)] = true
+}
+
 // generate records the request and echoes it back as LiteLLM does, minting a key when the caller named none and refusing
 // an alias a live key holds.
 func (g *FakeGateway) generate(t *testing.T) http.HandlerFunc {
@@ -231,8 +252,11 @@ func (g *FakeGateway) listAll(t *testing.T, w http.ResponseWriter, r *http.Reque
 		keys = append(keys, g.fields(token, g.live[token]))
 	}
 	g.mu.Unlock()
-	assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"keys": keys, "total_count": len(tokens),
-		"current_page": page, "total_pages": pages}), "testsupport: key/list reply")
+	reply := map[string]any{"keys": keys, "total_count": len(tokens), "current_page": page, "total_pages": pages}
+	if g.OmitListTotals {
+		reply = map[string]any{"keys": keys}
+	}
+	assert.NoError(t, json.NewEncoder(w).Encode(reply), "testsupport: key/list reply")
 }
 
 // list is the exact alias filter with full objects, as LiteLLM's /key/list answers it.
@@ -287,6 +311,10 @@ func (g *FakeGateway) update(t *testing.T) http.HandlerFunc {
 			w.WriteHeader(http.StatusBadRequest) // LiteLLM reports an unknown key on /key/update as a bad request
 			return
 		}
+		if g.refuseUpdate[usage.TokenHash(param)] {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if v, set := body["max_budget"].(float64); set {
 			key.MaxBudget = v
 		}
@@ -317,6 +345,10 @@ func (g *FakeGateway) authed(next http.HandlerFunc, path string) http.HandlerFun
 			return
 		}
 		g.mu.Lock()
+		if g.calls == nil {
+			g.calls = map[string]int{}
+		}
+		g.calls[path]++
 		failing := g.fail[path]
 		g.mu.Unlock()
 		if failing {

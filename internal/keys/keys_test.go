@@ -27,7 +27,8 @@ func newService(t *testing.T, fake *testsupport.FakeGateway) (*httptest.Server, 
 	if fake == nil {
 		fake = &testsupport.FakeGateway{MasterKey: masterKey}
 	}
-	svc := &keys.Service{Gateway: fake.Client(t), Operator: operatorKey, Models: gateway.CatalogModels()}
+	svc := &keys.Service{Gateway: fake.Client(t), Operator: operatorKey, Models: gateway.CatalogModels(),
+		Retired: gateway.RetiredModels()}
 	mux := http.NewServeMux()
 	svc.Register(mux)
 	srv := httptest.NewServer(mux)

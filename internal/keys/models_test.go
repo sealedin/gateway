@@ -1,8 +1,13 @@
 package keys_test
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,17 +79,35 @@ func TestModelsSyncNeedsTheOperatorAndNamesNoKey(t *testing.T) {
 func TestModelsSyncCountsAFailedKeyAndGoesOn(t *testing.T) {
 	t.Parallel()
 	srv, fake := newService(t, nil)
-	for _, alias := range []string{"one", "two"} {
-		fake.SetModels(issueKey(t, srv, alias, 5), gateway.CatalogModels()[:1])
-	}
-	fake.SetFail("/key/update", true)
+	refused := issueKey(t, srv, "one", 5)
+	served := issueKey(t, srv, "two", 5)
+	fake.SetModels(refused, gateway.CatalogModels()[:1])
+	fake.SetModels(served, gateway.CatalogModels()[:1])
+	fake.RefuseUpdate(refused)
+
 	status, body, raw := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
 	require.Equal(t, http.StatusOK, status, raw)
-	require.Equal(t, counts(2, 0, 2), body)
+	require.Equal(t, counts(2, 1, 1), body)
+	require.ElementsMatch(t, gateway.CatalogModels(), fake.Key(served).Models)
+	require.Len(t, fake.Key(refused).Models, 1)
+}
 
-	fake.SetFail("/key/update", false)
-	_, body, _ = call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
-	require.Equal(t, counts(2, 2, 0), body, "the next pass finishes what failed")
+// A scope with an id this gateway never sold was set by someone else: the key keeps it. A scope of retired ids alone
+// is an older release's, and is replaced.
+func TestModelsSyncLeavesAForeignScopeAlone(t *testing.T) {
+	t.Parallel()
+	srv, fake := newService(t, nil)
+	foreign := issueKey(t, srv, "foreign", 5)
+	retired := issueKey(t, srv, "retired", 5)
+	scope := []string{gateway.CatalogModels()[0], "someone/elses-model"}
+	fake.SetModels(foreign, scope)
+	fake.SetModels(retired, gateway.RetiredModels())
+
+	status, body, raw := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
+	require.Equal(t, http.StatusOK, status, raw)
+	require.Equal(t, counts(2, 1, 0), body)
+	require.Equal(t, scope, fake.Key(foreign).Models)
+	require.ElementsMatch(t, gateway.CatalogModels(), fake.Key(retired).Models)
 }
 
 func TestModelsSyncFailsWhenTheKeysCannotBeRead(t *testing.T) {
@@ -96,17 +119,82 @@ func TestModelsSyncFailsWhenTheKeysCannotBeRead(t *testing.T) {
 	require.Equal(t, map[string]any{"error": "gateway unavailable"}, body)
 }
 
-// stopAfterFirstUpdate ends the pass's time while its first update is on the way.
-type stopAfterFirstUpdate struct {
-	next http.RoundTripper
-	stop context.CancelFunc
+// A gateway that stops saying how many keys there are is not read by halves.
+func TestModelsSyncFailsWithoutTheListTotals(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey, OmitListTotals: true}
+	srv, _ := newService(t, fake)
+	token := issueKey(t, srv, "older", 5)
+	fake.SetModels(token, gateway.CatalogModels()[:1])
+	status, _, _ := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
+	require.Equal(t, http.StatusBadGateway, status)
+	require.Len(t, fake.Key(token).Models, 1)
 }
 
-func (s stopAfterFirstUpdate) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Path == "/key/update" {
-		s.stop()
+// onPath runs do before a request to path leaves.
+type onPath struct {
+	next http.RoundTripper
+	path string
+	do   func()
+}
+
+func (o onPath) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == o.path {
+		o.do()
 	}
-	return s.next.RoundTrip(r)
+	return o.next.RoundTrip(r)
+}
+
+// syncService is a service over client that logs to out.
+func syncService(client *usage.Gateway, out io.Writer) *keys.Service {
+	svc := &keys.Service{Gateway: client, Operator: operatorKey, Models: gateway.CatalogModels(),
+		Retired: gateway.RetiredModels()}
+	if out != nil {
+		svc.Logger = slog.New(slog.NewTextHandler(out, nil))
+	}
+	return svc
+}
+
+// While one pass runs, the route answers at once that it does, and does not wait for it.
+func TestModelsSyncRefusesASecondPass(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	client := fake.Client(t)
+	reading, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	client.HTTP = &http.Client{Transport: onPath{next: http.DefaultTransport, path: "/key/list", do: func() {
+		once.Do(func() { close(reading); <-release })
+	}}}
+	svc := syncService(client, nil)
+	mux := http.NewServeMux()
+	svc.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := svc.SyncModels(context.WithoutCancel(t.Context()))
+		first <- err
+	}()
+	<-reading
+	status, body, _ := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
+	require.Equal(t, http.StatusConflict, status)
+	require.Equal(t, map[string]any{"error": "a pass is running"}, body)
+	close(release)
+	require.NoError(t, <-first)
+}
+
+// Time that runs out while the keys are still being read is a partial pass, not a failed gateway.
+func TestModelsSyncOutOfTimeWhileListingIsPartial(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	client := fake.Client(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client.HTTP = &http.Client{Transport: onPath{next: http.DefaultTransport, path: "/key/list", do: cancel}}
+	result, err := syncService(client, nil).SyncModels(ctx)
+	require.NoError(t, err)
+	require.Equal(t, keys.ModelSync{Partial: true}, result)
 }
 
 // A pass that runs out of time says so and leaves the rest to the next one.
@@ -115,13 +203,13 @@ func TestModelsSyncOutOfTimeIsPartial(t *testing.T) {
 	fake := &testsupport.FakeGateway{MasterKey: masterKey}
 	client := fake.Client(t)
 	for _, alias := range []string{"one", "two", "three"} {
-		_, err := client.Issue(t.Context(), alias, usage.KeyLimits{MaxBudgetUSD: 1, RPMLimit: 1, Models: []string{"old"}})
+		_, err := client.Issue(t.Context(), alias, usage.KeyLimits{MaxBudgetUSD: 1, RPMLimit: 1, Models: gateway.RetiredModels()[:1]})
 		require.NoError(t, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	client.HTTP = &http.Client{Transport: stopAfterFirstUpdate{next: http.DefaultTransport, stop: cancel}}
-	svc := &keys.Service{Gateway: client, Operator: operatorKey, Models: gateway.CatalogModels()}
+	client.HTTP = &http.Client{Transport: onPath{next: http.DefaultTransport, path: "/key/update", do: cancel}}
+	svc := syncService(client, nil)
 
 	result, err := svc.SyncModels(ctx)
 	require.NoError(t, err)
@@ -133,34 +221,97 @@ func TestModelsSyncOutOfTimeIsPartial(t *testing.T) {
 	require.Equal(t, keys.ModelSync{Keys: 3, Updated: 3}, result)
 }
 
-// At start the pass waits for the gateway and stops after the first clean one.
+// At start the pass is tried again while the keys cannot be read, and ends with the first pass that read them.
 func TestSyncModelsAtStartRetriesUntilTheGatewayAnswers(t *testing.T) {
 	t.Parallel()
 	fake := &testsupport.FakeGateway{MasterKey: masterKey}
 	client := fake.Client(t)
-	issued, err := client.Issue(t.Context(), "older", usage.KeyLimits{MaxBudgetUSD: 1, RPMLimit: 1, Models: []string{"old"}})
+	issued, err := client.Issue(t.Context(), "older", usage.KeyLimits{MaxBudgetUSD: 1, RPMLimit: 1, Models: gateway.RetiredModels()[:1]})
 	require.NoError(t, err)
 	fake.SetFail("/key/list", true)
-	svc := &keys.Service{Gateway: client, Operator: operatorKey, Models: gateway.CatalogModels()}
+	svc := syncService(client, nil)
 	done := make(chan struct{})
 	go func() {
-		svc.SyncModelsAtStart(t.Context(), 1000, time.Millisecond)
+		svc.SyncModelsAtStart(t.Context(), time.Minute, time.Millisecond)
 		close(done)
 	}()
-	time.Sleep(20 * time.Millisecond)
-	require.Equal(t, []string{"old"}, fake.Key(issued.Key).Models)
+	require.Eventually(t, func() bool { return fake.Calls("/key/list") >= 3 }, 5*time.Second, time.Millisecond)
+	require.Equal(t, gateway.RetiredModels()[:1], fake.Key(issued.Key).Models)
 	fake.SetFail("/key/list", false)
 	<-done
 	require.ElementsMatch(t, gateway.CatalogModels(), fake.Key(issued.Key).Models)
+	require.Equal(t, 1, fake.Calls("/key/update"))
 }
 
-// A gateway that never answers does not hold the caller for ever.
-func TestSyncModelsAtStartGivesUp(t *testing.T) {
+// A pass that read the keys ends the start, whatever it left: a key the gateway keeps refusing is not tried for ever.
+func TestSyncModelsAtStartStopsAfterOneCompletePass(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	client := fake.Client(t)
+	issued, err := client.Issue(t.Context(), "older", usage.KeyLimits{MaxBudgetUSD: 1, RPMLimit: 1, Models: gateway.RetiredModels()[:1]})
+	require.NoError(t, err)
+	fake.RefuseUpdate(issued.Key)
+	var log lockedBuffer
+	syncService(client, &log).SyncModelsAtStart(t.Context(), time.Minute, time.Millisecond)
+	require.Equal(t, 1, fake.Calls("/key/list"))
+	require.Equal(t, 1, fake.Calls("/key/update"))
+	require.Contains(t, log.String(), "not fully synced at start")
+	require.Contains(t, log.String(), "status 500")
+	require.NotContains(t, log.String(), issued.Key)
+	require.NotContains(t, log.String(), usage.TokenHash(issued.Key))
+	require.NotContains(t, log.String(), "older")
+}
+
+// A gateway that never answers holds the start no longer than its deadline, and the last cause is logged.
+func TestSyncModelsAtStartGivesUpAtTheDeadline(t *testing.T) {
 	t.Parallel()
 	fake := &testsupport.FakeGateway{MasterKey: masterKey}
 	fake.SetFail("/key/list", true)
-	svc := &keys.Service{Gateway: fake.Client(t), Operator: operatorKey, Models: gateway.CatalogModels()}
-	svc.SyncModelsAtStart(t.Context(), 3, time.Millisecond)
+	var log lockedBuffer
+	syncService(fake.Client(t), &log).SyncModelsAtStart(t.Context(), 50*time.Millisecond, time.Millisecond)
+	require.GreaterOrEqual(t, fake.Calls("/key/list"), 2)
+	require.Contains(t, log.String(), "models not synced at start")
+	require.Contains(t, log.String(), "/key/list: status 500")
+}
+
+// A shutdown ends the wait at once and logs no failure.
+func TestSyncModelsAtStartStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	fake.SetFail("/key/list", true)
+	var log lockedBuffer
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		syncService(fake.Client(t), &log).SyncModelsAtStart(ctx, time.Hour, time.Hour)
+		close(done)
+	}()
+	require.Eventually(t, func() bool { return fake.Calls("/key/list") >= 1 }, 5*time.Second, time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start pass outlived its context")
+	}
+	require.NotContains(t, log.String(), "level=WARN")
+}
+
+// lockedBuffer is a log sink two goroutines may share.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func counts(all, updated, failed int) map[string]any {

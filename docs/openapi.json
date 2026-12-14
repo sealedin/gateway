@@ -4,7 +4,7 @@
     "title": "SealedIn API",
     "version": "2026-12-14",
     "summary": "One attested endpoint to open-weight LLMs on attested GPUs, OpenAI and Anthropic compatible, paid in USDC on Solana over x402.",
-    "description": "Beta: some things may not work as described yet. Docs for agents: https://sealedin.ai/agents.md. One-file procedure: https://sealedin.ai/skill.md. What is verified and what is not: https://sealedin.ai/trust.md.",
+    "description": "Beta: some things may not work as described yet. Docs for agents: https://sealedin.ai/agents.md. One-file procedure: https://sealedin.ai/skill.md. What is verified and what is not: https://sealedin.ai/trust.md. Replies only ever gain fields: read the ones you know and ignore the rest. The limits a route enforces are the limits object of GET /v1/catalog; this file names its fields instead of repeating its numbers.",
     "termsOfService": "https://sealedin.ai/terms",
     "contact": {
       "email": "info@sealedin.ai",
@@ -36,6 +36,10 @@
     {
       "name": "operator",
       "description": "The operator's routes. They need the operator token, which no client has, and return aggregates and key limits only, never a prompt or a reply."
+    },
+    {
+      "name": "bonus",
+      "description": "The follower bonus, outside the enclave"
     }
   ],
   "paths": {
@@ -119,8 +123,7 @@
           "price": {
             "mode": "dynamic",
             "currency": "USD",
-            "min": "5",
-            "max": "999999999"
+            "min": "5"
           }
         },
         "summary": "Buy a key, or top one up, over x402 exact on Solana",
@@ -222,7 +225,7 @@
           "keys"
         ],
         "summary": "Get the key of an x402 purchase again, with a proof from the paying wallet",
-        "description": "The wallet signs the bytes sealedin-key-recover-v1, one NUL, the 64 raw bytes of the transaction signature and the timestamp as 8 big-endian bytes. The timestamp must be within two minutes of now and a proof works once.",
+        "description": "The wallet signs the bytes sealedin-key-recover-v1, one NUL, the 64 raw bytes of the transaction signature and the timestamp as 8 big-endian bytes. The timestamp must be within limits.key_recover_window_seconds of the catalog of now and a proof works once.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -573,6 +576,63 @@
         }
       }
     },
+    "/x/terms": {
+      "servers": [
+        {
+          "url": "https://bonus.sealedin.ai",
+          "description": "The follower bonus, run by the operator outside the enclave"
+        }
+      ],
+      "get": {
+        "operationId": "getBonusTerms",
+        "tags": [
+          "bonus"
+        ],
+        "summary": "The follower bonus as the service enforces it",
+        "description": "Served at https://bonus.sealedin.ai, outside the enclave. Names no visitor, alias or key.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The terms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "type": "string",
+                      "description": "The X account to follow"
+                    },
+                    "budget_usd": {
+                      "type": "number",
+                      "description": "Credits of a bonus key"
+                    },
+                    "rpm_limit": {
+                      "type": "integer",
+                      "description": "Requests a minute of a bonus key"
+                    },
+                    "max_keys": {
+                      "type": "integer",
+                      "description": "Bonus keys in all"
+                    },
+                    "keys_left": {
+                      "type": "integer",
+                      "description": "Bonus keys remaining, rounded down to tens"
+                    },
+                    "min_account_age_days": {
+                      "type": "integer"
+                    },
+                    "min_followers": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/key/info": {
       "get": {
         "operationId": "getKeyInfo",
@@ -641,7 +701,7 @@
           "inference"
         ],
         "summary": "Chat completion in the OpenAI format",
-        "description": "Use stream: true and allow 10 minutes per call. A client that gives up early may still be charged for the whole reply. n above 1 is refused. Fields outside the OpenAI chat format are removed.",
+        "description": "Use stream: true and allow limits.call_timeout_seconds of the catalog per call. A client that gives up early may still be charged for the whole reply. n above 1 is refused. Fields outside the OpenAI chat format are removed.",
         "security": [
           {
             "bearerKey": []
@@ -678,10 +738,10 @@
             "description": "Missing, unknown or blocked key"
           },
           "413": {
-            "description": "The body is over 32 MiB"
+            "description": "The body is over the request_body_bytes of the catalog"
           },
           "429": {
-            "description": "Rate limit, or more than 10 requests running on the key. See Retry-After"
+            "description": "Rate limit, or more requests running on the key than the parallel_requests of the catalog. See Retry-After"
           },
           "503": {
             "description": "No capacity, or no verified upstream instance for the model"
@@ -696,7 +756,7 @@
           "inference"
         ],
         "summary": "Message in the Anthropic format",
-        "description": "Send anthropic-version: 2023-06-01. Use stream: true and allow 10 minutes per call.",
+        "description": "Send anthropic-version: 2023-06-01. Use stream: true and allow limits.call_timeout_seconds of the catalog per call.",
         "security": [
           {
             "apiKeyHeader": []
@@ -737,10 +797,10 @@
             "description": "Missing, unknown or blocked key"
           },
           "413": {
-            "description": "The body is over 32 MiB"
+            "description": "The body is over the request_body_bytes of the catalog"
           },
           "429": {
-            "description": "Rate limit, or more than 10 requests running on the key. See Retry-After"
+            "description": "Rate limit, or more requests running on the key than the parallel_requests of the catalog. See Retry-After"
           },
           "503": {
             "description": "No capacity, or no verified upstream instance for the model"
@@ -1141,6 +1201,60 @@
         }
       }
     },
+    "/v1/keys/models": {
+      "post": {
+        "operationId": "syncKeyModels",
+        "tags": [
+          "operator"
+        ],
+        "summary": "Scope every key of ours to the current catalog",
+        "description": "A key carries the model list of the release that issued it. This sets the list of every key whose list names only ids sold now or before to the current catalog, and changes nothing else of a key. The identity runs the same pass by itself at start. A repeat changes nothing. Call again while partial is true or failed is above 0.",
+        "security": [
+          {
+            "bearerOperator": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts only: no key, hash or alias",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "keys": {
+                      "type": "integer",
+                      "description": "Keys the gateway holds"
+                    },
+                    "updated": {
+                      "type": "integer",
+                      "description": "Keys whose model list was changed"
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "description": "Keys the gateway refused to change"
+                    },
+                    "partial": {
+                      "type": "boolean",
+                      "description": "The time ran out before every key was reached"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong operator token"
+          },
+          "409": {
+            "description": "A pass is running"
+          },
+          "502": {
+            "description": "The keys could not be read"
+          }
+        }
+      }
+    },
     "/v1/stats": {
       "get": {
         "operationId": "getStats",
@@ -1315,13 +1429,6 @@
           "markup_percent": {
             "type": "number"
           },
-          "list_as_of": {
-            "type": "string",
-            "description": "The day of the first upstream's list; list_sources has every list"
-          },
-          "list_source": {
-            "type": "string"
-          },
           "pay_to": {
             "type": "string",
             "description": "Treasury wallet, base58"
@@ -1372,12 +1479,15 @@
             "description": "What the gateway enforces on every client",
             "properties": {
               "min_purchase_usd": {
-                "type": "integer",
-                "description": "The least one purchase may pay; there is no most"
+                "type": "string",
+                "description": "The least one purchase may pay, a decimal like a price; there is no most",
+                "examples": [
+                  "5"
+                ]
               },
-              "requests_per_minute": {
+              "default_requests_per_minute": {
                 "type": "integer",
-                "description": "Of a bought key"
+                "description": "Of a bought key; a key issued by the operator or as a bonus may carry another"
               },
               "parallel_requests": {
                 "type": "integer",
@@ -1401,7 +1511,7 @@
             }
           }
         },
-        "description": "Signed by the enclave key: Ed25519 over the tag sealedin-catalog-v3, one NUL byte and the reply without signature as canonical JSON"
+        "description": "Signed by the enclave key: Ed25519 over the tag sealedin-catalog-v3, one NUL byte and the reply without signature as canonical JSON. The tag changes only if the construction of the signed bytes does; fields are only added, and a client ignores the ones it does not know"
       },
       "BuyRequest": {
         "type": "object",
@@ -1412,7 +1522,7 @@
           "amount_usd": {
             "type": "number",
             "minimum": 5,
-            "description": "At most six decimals, no upper limit below one billion"
+            "description": "At least limits.min_purchase_usd of the catalog, with no maximum. At most six decimals"
           }
         }
       },

@@ -53,6 +53,7 @@ type Service struct {
 	Gateway  *usage.Gateway
 	Operator string   // bearer the edge-only route requires
 	Models   []string // the measured catalog every key is scoped to
+	Retired  []string // ids sold by an earlier release: with Models, what a key of ours may carry
 	Logger   *slog.Logger
 	Now      func() time.Time // the clock of the stats period; nil means time.Now
 

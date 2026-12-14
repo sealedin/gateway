@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -33,9 +34,9 @@ const (
 	// gatewayTimeout must stay below writeTimeout so a slow LiteLLM yields a 502, not a torn reply; the scripts'
 	// --max-time 15 sits above both.
 	gatewayTimeout = 8 * time.Second
-	// modelSyncAttempts and modelSyncWait bound the wait for the gateway before old keys get this release's catalog:
-	// ten minutes, after which the operator's route remains.
-	modelSyncAttempts = 40
+	// modelSyncDeadline bounds the whole wait for the gateway before the keys of an earlier release get this release's
+	// catalog, tries modelSyncWait apart; after it the operator's route remains.
+	modelSyncDeadline = 10 * time.Minute
 	modelSyncWait     = 15 * time.Second
 	// defaultMasterKeyFile is where the attested identity hands the derived master key to the gateway: a tmpfs volume
 	// of the measured compose, so the gateway needs no agent socket of its own.
@@ -97,11 +98,15 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return exitError
 	}
 	logger.Info("identity ready", "pubkey", identity.PublicKeyHex(), "attested", identity.Attested())
-	issuer, err := startKeyIssuer(ctx, *gatewayURL, *masterKeyFile, logger)
+	issuer, passDone, err := startKeyIssuer(ctx, *gatewayURL, *masterKeyFile, logger)
 	if err != nil {
 		logger.Error("key issuance init failed", "err", err)
 		return exitError
 	}
+	defer func() {
+		stop() // ends the pass over the keys, which is then waited for
+		passDone()
+	}()
 
 	terms, feePayer, err := setUpPurchases(ctx, *virtualKeySecretFile, *feePayerAddressFile, enclave.DeriveKey, logger)
 	if err != nil {
@@ -150,14 +155,17 @@ func newServer(addr string, handler http.Handler) *http.Server {
 }
 
 // startKeyIssuer wires key issuance and, in the background, gives the keys of an earlier release this release's
-// catalog once the gateway is up; a failure of that pass only logs.
-func startKeyIssuer(ctx context.Context, gatewayURL, masterKeyFile string, logger *slog.Logger) (*keys.Service, error) {
-	issuer, err := keyIssuer(ctx, gatewayURL, masterKeyFile, enclave.DeriveKey, logger)
+// catalog once the gateway is up; a failure of that pass only logs. The pass ends with ctx, and wait returns when it
+// has: a caller that is about to return waits, so nothing logs behind it.
+func startKeyIssuer(ctx context.Context, gatewayURL, masterKeyFile string, logger *slog.Logger,
+) (issuer *keys.Service, wait func(), err error) {
+	issuer, err = keyIssuer(ctx, gatewayURL, masterKeyFile, enclave.DeriveKey, logger)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	go issuer.SyncModelsAtStart(ctx, modelSyncAttempts, modelSyncWait)
-	return issuer, nil
+	var pass sync.WaitGroup
+	pass.Go(func() { issuer.SyncModelsAtStart(ctx, modelSyncDeadline, modelSyncWait) })
+	return issuer, pass.Wait, nil
 }
 
 // keySource is enclave.DeriveKey's shape, injected so the three startup branches are testable without an agent.
@@ -188,7 +196,8 @@ func keyIssuer(ctx context.Context, gatewayURL, masterKeyFile string, derive key
 		}
 	}
 	client := &usage.Gateway{BaseURL: gatewayURL, MasterKey: master, HTTP: &http.Client{Timeout: gatewayTimeout}}
-	return &keys.Service{Gateway: client, Operator: operator, Models: gateway.CatalogModels(), Logger: logger}, nil
+	return &keys.Service{Gateway: client, Operator: operator, Models: gateway.CatalogModels(),
+		Retired: gateway.RetiredModels(), Logger: logger}, nil
 }
 
 // publishSecret writes a derived secret read-only for its owner and renames it into place, so its reader never sees a

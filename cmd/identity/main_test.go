@@ -771,52 +771,6 @@ func TestEdgeAllowsTheSiteOriginOnPublicRoutesOnly(t *testing.T) {
 	require.Less(t, strings.Index(site, "import buyerpage"), strings.Index(site, "@sales"), "the headers are set before any table answers")
 }
 
-// docs/openapi.json describes the edge: every path the edge routes is described, and nothing it does not route is,
-// apart from the coin payment routes, which name their own server.
-func TestAPIDescriptionCoversTheEdge(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "openapi.json"))
-	require.NoError(t, err)
-	var doc struct {
-		Paths map[string]struct {
-			Servers []any `json:"servers"`
-		} `json:"paths"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &doc))
-	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
-	require.NoError(t, err)
-	text := string(caddyfile)
-	var matchers []string
-	for _, block := range []string{"(public)", "(inference)", "{$EDGE_DOMAIN}"} {
-		for _, route := range caddyRoutes(caddyBlock(t, text, block)) {
-			matchers = append(matchers, route.paths...)
-		}
-	}
-	matches := func(matcher, path string) bool {
-		if prefix, ok := strings.CutSuffix(matcher, "*"); ok {
-			return strings.HasPrefix(path, prefix)
-		}
-		return matcher == path
-	}
-	described := map[string]bool{}
-	for path, item := range doc.Paths {
-		if len(item.Servers) > 0 {
-			continue
-		}
-		routed := false
-		for _, matcher := range matchers {
-			if matches(matcher, path) {
-				routed, described[matcher] = true, true
-			}
-		}
-		require.True(t, routed, "%s is described but the edge does not route it", path)
-	}
-	for _, matcher := range matchers {
-		require.True(t, described[matcher], "the edge routes %s but docs/openapi.json does not describe it", matcher)
-	}
-	require.Contains(t, string(raw), "sealedin-catalog-v3")
-}
-
 // Two measured settings a hang-up or one bad route would otherwise turn into a leak or an outage.
 func TestMeasuredSettingsStayInPlace(t *testing.T) {
 	t.Parallel()

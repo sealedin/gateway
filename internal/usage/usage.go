@@ -199,7 +199,9 @@ const (
 	maxKeyPages = 1000
 )
 
-// Keys reads every key the gateway holds through /key/list, a page at a time.
+// Keys reads every key the gateway holds through /key/list, a page at a time. The reply's own total_pages and
+// total_count are required and must agree with what was read: a gateway that stops sending them, or a key issued or
+// deleted during the read, is an error and the read is done again, never a silent half.
 func (g *Gateway) Keys(ctx context.Context) ([]KeyInfo, error) {
 	const path = "/key/list"
 	var keys []KeyInfo
@@ -210,17 +212,26 @@ func (g *Gateway) Keys(ctx context.Context) ([]KeyInfo, error) {
 		query := url.Values{"return_full_object": {"true"}, "page": {strconv.Itoa(page)}, "size": {strconv.Itoa(keyPageSize)}}
 		var reply struct {
 			Keys       []keyFields `json:"keys"`
-			TotalPages int         `json:"total_pages"`
+			TotalPages *int        `json:"total_pages"`
+			TotalCount *int        `json:"total_count"`
 		}
 		if err := g.get(ctx, path, query, &reply); err != nil {
 			return nil, err
 		}
+		if reply.TotalPages == nil || reply.TotalCount == nil {
+			return nil, fmt.Errorf("usage: %s: reply carries no total_pages or total_count", path)
+		}
 		for _, k := range reply.Keys {
 			keys = append(keys, k.info())
 		}
-		if page >= reply.TotalPages {
-			return keys, nil
+		if page < *reply.TotalPages {
+			continue
 		}
+		if len(keys) != *reply.TotalCount {
+			return nil, fmt.Errorf("usage: %s: read %d keys of %d: the keys changed during the read", path, len(keys),
+				*reply.TotalCount)
+		}
+		return keys, nil
 	}
 }
 
