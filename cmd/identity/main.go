@@ -121,6 +121,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		newServer(*privateAddr, privateMux(identity, gateway.CatalogFor(terms), issuer, feePayer)),
 	}
 
+	return serve(ctx, logger, servers)
+}
+
+// serve runs the servers until one fails or ctx ends, then shuts all of them down.
+func serve(ctx context.Context, logger *slog.Logger, servers []*http.Server) int {
 	serveErr := make(chan error, len(servers))
 	addrs := make([]string, 0, len(servers))
 	for _, server := range servers {
@@ -158,8 +163,8 @@ func newServer(addr string, handler http.Handler) *http.Server {
 // catalog once the gateway is up; a failure of that pass only logs. The pass ends with ctx, and wait returns when it
 // has: a caller that is about to return waits, so nothing logs behind it.
 func startKeyIssuer(ctx context.Context, gatewayURL, masterKeyFile string, logger *slog.Logger,
-) (issuer *keys.Service, wait func(), err error) {
-	issuer, err = keyIssuer(ctx, gatewayURL, masterKeyFile, enclave.DeriveKey, logger)
+) (*keys.Service, func(), error) {
+	issuer, err := keyIssuer(ctx, gatewayURL, masterKeyFile, enclave.DeriveKey, logger)
 	if err != nil {
 		return nil, nil, err
 	}

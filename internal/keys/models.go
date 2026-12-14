@@ -39,7 +39,7 @@ type ModelSync struct {
 func (s *Service) SyncModels(ctx context.Context) (ModelSync, error) {
 	result, err := s.pass(ctx)
 	if err != nil && !errors.Is(err, ErrSyncRunning) && ctx.Err() != nil {
-		return ModelSync{Partial: true}, nil // out of time while the keys were still being read
+		return ModelSync{Partial: true}, nil //nolint:nilerr // out of time while the keys were being read: partial, not failed
 	}
 	return result, err
 }

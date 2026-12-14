@@ -111,15 +111,12 @@ func (s *Service) callbackURL() string { return s.cfg.PublicURL + callbackRoute 
 
 // browser lets the site's pages read the reply and keeps it out of every cache: a reply can carry a key.
 func (s *Service) browser(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	return httpjson.SiteOnly(s.cfg.SiteURL, func(w http.ResponseWriter, r *http.Request) {
 		header := w.Header()
-		header.Set("Access-Control-Allow-Origin", s.cfg.SiteURL)
 		header.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		header.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		header.Set("Vary", "Origin")
-		header.Set("Cache-Control", "no-store")
 		next(w, r)
-	}
+	})
 }
 
 // offered is the forwarder's list cut to the coins we hold a payout address for, read at most once per coinsTTL.

@@ -69,7 +69,8 @@ func TestCatalogMessageMatchesJq(t *testing.T) {
 		`"issued_at":1800000000,"limits":{"call_timeout_seconds":600,`))
 	require.NotContains(t, string(body), "list_as_of")
 	require.Contains(t, string(body), `"min_purchase_usd":"5",`)
-	require.Contains(t, string(body), `"list_sources":[{"as_of":"2026-11-03","provider":"chutes","url":"https://example.test/list?a=1&b=<2>"}],`)
+	require.Contains(t, string(body), `"list_sources":[{"as_of":"2026-11-03","provider":"chutes",`+
+		`"url":"https://example.test/list?a=1&b=<2>"}],`)
 	require.Contains(t, string(body), `"networks":["solana:test"],"pay_to":"TreasuryAddress","pubkey":`)
 	require.Contains(t, string(body), `"models":[{"id":"chutes/org/a-TEE","input_usd_per_mtok":"1.3125",`)
 

@@ -619,6 +619,10 @@
                       "type": "integer",
                       "description": "Bonus keys remaining, rounded down to tens"
                     },
+                    "open": {
+                      "type": "boolean",
+                      "description": "At least one bonus remains"
+                    },
                     "min_account_age_days": {
                       "type": "integer"
                     },

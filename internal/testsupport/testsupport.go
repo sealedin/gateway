@@ -252,9 +252,9 @@ func (g *FakeGateway) listAll(t *testing.T, w http.ResponseWriter, r *http.Reque
 		keys = append(keys, g.fields(token, g.live[token]))
 	}
 	g.mu.Unlock()
-	reply := map[string]any{"keys": keys, "total_count": len(tokens), "current_page": page, "total_pages": pages}
-	if g.OmitListTotals {
-		reply = map[string]any{"keys": keys}
+	reply := map[string]any{"keys": keys}
+	if !g.OmitListTotals {
+		reply["total_count"], reply["current_page"], reply["total_pages"] = len(tokens), page, pages
 	}
 	assert.NoError(t, json.NewEncoder(w).Encode(reply), "testsupport: key/list reply")
 }

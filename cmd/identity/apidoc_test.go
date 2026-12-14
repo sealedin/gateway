@@ -27,54 +27,67 @@ import (
 // their names, which a description is free to choose.
 func goRoutes(t *testing.T, dir string) []string {
 	t.Helper()
-	pkgs, err := parser.ParseDir(token.NewFileSet(), dir, func(info os.FileInfo) bool {
-		return !strings.HasSuffix(info.Name(), "_test.go")
-	}, 0)
+	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	consts := map[string]ast.Expr{}
-	var calls []ast.Expr
-	for _, pkg := range pkgs {
-		ast.Inspect(pkg, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.ValueSpec:
-				for i, name := range node.Names {
-					if i < len(node.Values) {
-						consts[name.Name] = node.Values[i]
-					}
-				}
-			case *ast.CallExpr:
-				sel, ok := node.Fun.(*ast.SelectorExpr)
-				if ok && (sel.Sel.Name == "HandleFunc" || sel.Sel.Name == "Handle") && len(node.Args) > 0 {
-					calls = append(calls, node.Args[0])
-				}
-			}
-			return true
-		})
-	}
-	var text func(e ast.Expr) string
-	text = func(e ast.Expr) string {
-		switch node := e.(type) {
-		case *ast.BasicLit:
-			s, unquoteErr := strconv.Unquote(node.Value)
-			require.NoError(t, unquoteErr)
-			return s
-		case *ast.BinaryExpr:
-			return text(node.X) + text(node.Y)
-		case *ast.Ident:
-			value, ok := consts[node.Name]
-			require.True(t, ok, "%s: a route built from %s, which is no constant of the package", dir, node.Name)
-			return text(value)
-		default:
-			require.Failf(t, "unreadable route", "%s: %T", dir, e)
-			return ""
+	src := routeSource{t: t, dir: dir, consts: map[string]ast.Expr{}}
+	for _, entry := range entries {
+		if name := entry.Name(); strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			file, parseErr := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, 0)
+			require.NoError(t, parseErr)
+			ast.Inspect(file, src.collect)
 		}
 	}
-	routes := make([]string, 0, len(calls))
-	for _, call := range calls {
-		routes = append(routes, unnamed(text(call)))
+	routes := make([]string, 0, len(src.calls))
+	for _, call := range src.calls {
+		routes = append(routes, unnamed(src.text(call)))
 	}
 	require.NotEmpty(t, routes, dir)
 	return routes
+}
+
+// routeSource is the constants of a package and the patterns it registers, as syntax.
+type routeSource struct {
+	t      *testing.T
+	dir    string
+	consts map[string]ast.Expr
+	calls  []ast.Expr
+}
+
+func (s *routeSource) collect(n ast.Node) bool {
+	switch node := n.(type) {
+	case *ast.ValueSpec:
+		for i, name := range node.Names {
+			if i < len(node.Values) {
+				s.consts[name.Name] = node.Values[i]
+			}
+		}
+	case *ast.CallExpr:
+		sel, ok := node.Fun.(*ast.SelectorExpr)
+		if ok && (sel.Sel.Name == "HandleFunc" || sel.Sel.Name == "Handle") && len(node.Args) > 0 {
+			s.calls = append(s.calls, node.Args[0])
+		}
+	}
+	return true
+}
+
+// text is the string a constant expression spells.
+func (s *routeSource) text(e ast.Expr) string {
+	s.t.Helper()
+	switch node := e.(type) {
+	case *ast.BasicLit:
+		value, err := strconv.Unquote(node.Value)
+		require.NoError(s.t, err)
+		return value
+	case *ast.BinaryExpr:
+		return s.text(node.X) + s.text(node.Y)
+	case *ast.Ident:
+		value, ok := s.consts[node.Name]
+		require.True(s.t, ok, "%s: a route built from %s, which is no constant of the package", s.dir, node.Name)
+		return s.text(value)
+	default:
+		require.Failf(s.t, "unreadable route", "%s: %T", s.dir, e)
+		return ""
+	}
 }
 
 // unnamed drops the names of path parameters.
@@ -98,6 +111,57 @@ func readAPIDoc(t *testing.T) (apiDoc, string) {
 	return doc, string(raw)
 }
 
+// proxiedPaths is the exact paths the edge hands to an upstream that no Go service registers: the gateway's own.
+func proxiedPaths(t *testing.T, registered []string) []string {
+	t.Helper()
+	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
+	require.NoError(t, err)
+	var proxied []string
+	for _, block := range []string{"(public)", "(inference)", "{$EDGE_DOMAIN}"} {
+		for _, route := range caddyRoutes(caddyBlock(t, string(caddyfile), block)) {
+			for _, path := range route.paths {
+				ours := slices.ContainsFunc(registered, func(r string) bool { return strings.HasSuffix(r, " "+path) })
+				if !strings.HasSuffix(path, "*") && !ours {
+					proxied = append(proxied, path)
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, proxied)
+	return proxied
+}
+
+// describedRoute is one operation of the description: its "METHOD /path", its path as written and its server, if it
+// names one of its own.
+type describedRoute struct {
+	route, path, server string
+}
+
+func describedRoutes(t *testing.T, doc apiDoc) []describedRoute {
+	t.Helper()
+	var routes []describedRoute
+	for path, item := range doc.Paths {
+		var servers []struct {
+			URL string `json:"url"`
+		}
+		if raw, ok := item["servers"]; ok {
+			require.NoError(t, json.Unmarshal(raw, &servers))
+			require.Len(t, servers, 1, path)
+		}
+		for method := range item {
+			if method == "servers" {
+				continue
+			}
+			r := describedRoute{route: strings.ToUpper(method) + " " + unnamed(path), path: path}
+			if len(servers) > 0 {
+				r.server = servers[0].URL
+			}
+			routes = append(routes, r)
+		}
+	}
+	return routes
+}
+
 // docs/openapi.json describes exactly the routes that exist. Behind the edge: every route the identity and the sales
 // service register, method and path, and every path the edge hands to the gateway. Outside it, under a server of their
 // own: routes the coin payment and bonus services register. A route added to a service without a description fails
@@ -112,47 +176,17 @@ func TestAPIDescriptionListsTheRoutes(t *testing.T) {
 		"https://pay.sealedin.ai":   goRoutes(t, internal("coinpay")),
 		"https://bonus.sealedin.ai": goRoutes(t, internal("bonus")),
 	}
-	registered := map[string]bool{}
-	for _, route := range behindEdge {
-		_, path, _ := strings.Cut(route, " ")
-		registered[path] = true
-	}
-	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
-	require.NoError(t, err)
-	var proxied []string // paths the edge hands to the gateway, which registers them itself
-	for _, block := range []string{"(public)", "(inference)", "{$EDGE_DOMAIN}"} {
-		for _, route := range caddyRoutes(caddyBlock(t, string(caddyfile), block)) {
-			for _, path := range route.paths {
-				if !strings.HasSuffix(path, "*") && !registered[path] {
-					proxied = append(proxied, path)
-				}
-			}
-		}
-	}
-	require.NotEmpty(t, proxied)
-
+	proxied := proxiedPaths(t, behindEdge)
 	var described []string
-	for path, item := range doc.Paths {
-		var servers []struct {
-			URL string `json:"url"`
+	for _, d := range describedRoutes(t, doc) {
+		switch {
+		case d.server != "":
+			require.Contains(t, outside[d.server], d.route, "%s names a server that does not register it", d.route)
+		case slices.Contains(proxied, d.path):
+		default:
+			require.Contains(t, behindEdge, d.route, "described, but no service registers it")
 		}
-		if raw, ok := item["servers"]; ok {
-			require.NoError(t, json.Unmarshal(raw, &servers))
-		}
-		for method := range item {
-			if method == "servers" {
-				continue
-			}
-			route := strings.ToUpper(method) + " " + unnamed(path)
-			switch {
-			case len(servers) > 0:
-				require.Contains(t, outside[servers[0].URL], route, "%s names a server that does not register it", route)
-			case slices.Contains(proxied, path):
-			default:
-				require.Contains(t, behindEdge, route, "described, but no service registers it")
-			}
-			described = append(described, route)
-		}
+		described = append(described, d.route)
 	}
 	for _, route := range behindEdge {
 		require.Contains(t, described, route, "registered, but docs/openapi.json does not describe it")
@@ -218,45 +252,31 @@ func TestAPIDescriptionRepeatsNoLimit(t *testing.T) {
 	for _, stale := range []string{"MiB", "10 minutes", "two minutes", "10 requests", "999999999", `"max":`} {
 		require.NotContains(t, raw, stale)
 	}
-	var buy struct {
-		Post struct {
-			Payment struct {
-				Price map[string]string `json:"price"`
-			} `json:"x-payment-info"`
-		} `json:"post"`
-	}
-	item, err := json.Marshal(doc.Paths["/v1/keys/buy"])
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(item, &buy))
-	require.Equal(t, gateway.MeasuredLimits().MinPurchaseUSD, buy.Post.Payment.Price["min"])
-	require.NotContains(t, buy.Post.Payment.Price, "max", "a purchase has no maximum")
+	buy := doc.Paths["/v1/keys/buy"]["post"]
+	require.Equal(t, gateway.MeasuredLimits().MinPurchaseUSD, at(t, buy, "x-payment-info", "price", "min"))
+	require.Nil(t, at(t, buy, "x-payment-info", "price", "max"), "a purchase has no maximum")
 
-	var amount struct {
-		Properties struct {
-			AmountUSD map[string]any `json:"amount_usd"`
-		} `json:"properties"`
-	}
-	require.NoError(t, json.Unmarshal(doc.Components.Schemas["BuyRequest"], &amount))
-	require.InDelta(t, limits.MinPurchaseUSD, amount.Properties.AmountUSD["minimum"], 0)
-	require.NotContains(t, amount.Properties.AmountUSD, "maximum")
+	amount := doc.Components.Schemas["BuyRequest"]
+	require.InDelta(t, limits.MinPurchaseUSD, at(t, amount, "properties", "amount_usd", "minimum"), 0)
+	require.Nil(t, at(t, amount, "properties", "amount_usd", "maximum"))
 
-	var issue struct {
-		Post struct {
-			RequestBody struct {
-				Content map[string]struct {
-					Schema struct {
-						Properties map[string]map[string]any `json:"properties"`
-					} `json:"schema"`
-				} `json:"content"`
-			} `json:"requestBody"`
-		} `json:"post"`
+	issue := doc.Paths["/v1/keys"]["post"]
+	body := []string{"requestBody", "content", "application/json", "schema", "properties"}
+	require.InDelta(t, keys.MaxBudgetUSD, at(t, issue, append(body, "max_budget_usd", "maximum")...), 0)
+	require.InDelta(t, keys.MaxRPMLimit, at(t, issue, append(body, "rpm_limit", "maximum")...), 0)
+}
+
+// at is the value under a path of object keys.
+func at(t *testing.T, raw json.RawMessage, path ...string) any {
+	t.Helper()
+	var value any
+	require.NoError(t, json.Unmarshal(raw, &value))
+	for _, key := range path {
+		object, ok := value.(map[string]any)
+		require.True(t, ok, "nothing at %s", key)
+		value = object[key]
 	}
-	item, err = json.Marshal(doc.Paths["/v1/keys"])
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(item, &issue))
-	props := issue.Post.RequestBody.Content["application/json"].Schema.Properties
-	require.InDelta(t, keys.MaxBudgetUSD, props["max_budget_usd"]["maximum"], 0)
-	require.InDelta(t, keys.MaxRPMLimit, props["rpm_limit"]["maximum"], 0)
+	return value
 }
 
 // The work behind an operator route ends before the listener would cut its reply off.
