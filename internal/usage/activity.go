@@ -16,8 +16,9 @@ const (
 	activityPageSize = 50
 	// maxActivityPages bounds one read: a period that needs more is refused, not half-read.
 	maxActivityPages = 2000
-	// activityBudget bounds the time of one read, however many pages it takes.
-	activityBudget = 30 * time.Second
+	// activityBudget bounds the time of one read, however many pages it takes. It stays under the
+	// 10 second write timeout of the listener that serves it, so a slow read fails with an answer.
+	activityBudget = 7 * time.Second
 )
 
 // Activity is the additive figures of some requests.
