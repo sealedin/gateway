@@ -263,7 +263,7 @@ if ! "$ossl" pkeyutl -verify -pubin -inkey "$tmp/pub.der" -keyform DER -rawin \
   echo "FAIL: catalog signature INVALID" >&2
   exit 1
 fi
-echo "OK: catalog signature verifies: $(jq -r '"\(.models | length) models, \(.markup_percent)% over the list of \(.list_as_of)"' \
+echo "OK: catalog signature verifies: $(jq -r '"\(.models | length) models, \(.markup_percent)% over the lists of \([.list_sources[] | "\(.provider) \(.as_of)"] | join(", "))"' \
   "$tmp/catalog.json" | clean)"
 jq -r '.models[] | "  \(.id): \(.input_usd_per_mtok) / \(.output_usd_per_mtok) USD per 1M tokens"' "$tmp/catalog.json" | clean
 # Purchases pay these signed terms; a client compares the 402 challenge with them (docs/x402.md).

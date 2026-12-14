@@ -1,6 +1,8 @@
 // Package gateway holds the governance constants of the baked LiteLLM catalog (endpoint allowlist, confidential
-// model set, price sheet) and the checkers that keep gateway/config.yaml within them. Endpoint integrity assumes
-// LiteLLM honours a configured api_base over OPENAI_BASE_URL; re-verify that before trusting a LiteLLM bump.
+// model set, the upstream lists and the price sheet), the checkers that keep gateway/config.yaml within them, and the
+// content of the signed public catalog: each sold id with its name, kind, limits and price, the enforced limits and
+// the list sources. Endpoint integrity assumes LiteLLM honours a configured api_base over OPENAI_BASE_URL; re-verify
+// that before trusting a LiteLLM bump.
 package gateway
 
 import (

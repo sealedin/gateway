@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,19 +47,19 @@ type PriceList struct {
 
 // Limits is what the gateway enforces on every client, each value read from the constant that enforces it.
 type Limits struct {
-	MinPurchaseUSD          int `json:"min_purchase_usd"` // a purchase has no maximum
-	RequestsPerMinute       int `json:"requests_per_minute"`
-	ParallelRequests        int `json:"parallel_requests"`
-	RequestBodyBytes        int `json:"request_body_bytes"`
-	CallTimeoutSeconds      int `json:"call_timeout_seconds"`
-	KeyRecoverWindowSeconds int `json:"key_recover_window_seconds"`
-	UpstreamReattestSeconds int `json:"upstream_reattest_seconds"`
+	MinPurchaseUSD           string `json:"min_purchase_usd"`            // a decimal like a price; a purchase has no maximum
+	DefaultRequestsPerMinute int    `json:"default_requests_per_minute"` // of a bought key; an issuer may name another
+	ParallelRequests         int    `json:"parallel_requests"`
+	RequestBodyBytes         int    `json:"request_body_bytes"`
+	CallTimeoutSeconds       int    `json:"call_timeout_seconds"`
+	KeyRecoverWindowSeconds  int    `json:"key_recover_window_seconds"`
+	UpstreamReattestSeconds  int    `json:"upstream_reattest_seconds"`
 }
 
 // MeasuredLimits is the limits of every deployment.
 func MeasuredLimits() Limits {
 	seconds := func(d time.Duration) int { return int(d / time.Second) }
-	return Limits{MinPurchaseUSD: limits.MinPurchaseUSD, RequestsPerMinute: limits.DefaultRPM,
+	return Limits{MinPurchaseUSD: strconv.Itoa(limits.MinPurchaseUSD), DefaultRequestsPerMinute: limits.DefaultRPM,
 		ParallelRequests: limits.ParallelRequests, RequestBodyBytes: limits.RequestBodyBytes,
 		CallTimeoutSeconds: seconds(limits.UpstreamCall), KeyRecoverWindowSeconds: seconds(limits.RecoverWindow),
 		UpstreamReattestSeconds: seconds(limits.UpstreamReattest)}
@@ -67,17 +68,15 @@ func MeasuredLimits() Limits {
 // PriceLists is the list of each upstream, in the order the upstreams joined.
 func PriceLists() []PriceList {
 	return []PriceList{
-		{Provider: ProviderChutes, URL: ListSource, AsOf: ListAsOf},
+		{Provider: ProviderChutes, URL: ChutesListSource, AsOf: ChutesListAsOf},
 		{Provider: ProviderNearAI, URL: NearAIListSource, AsOf: NearAIListAsOf},
 	}
 }
 
-// Catalog is the measured price sheet with its provenance, the content the identity signs. ListAsOf and ListSource
-// name the first upstream's list alone and stay for clients written before ListSources.
+// Catalog is the measured price sheet with its provenance, the content the identity signs. Fields are only ever
+// added: a client reads the ones it knows and ignores the rest.
 type Catalog struct {
 	Limits        Limits         `json:"limits"`
-	ListAsOf      string         `json:"list_as_of"`
-	ListSource    string         `json:"list_source"`
 	ListSources   []PriceList    `json:"list_sources"`
 	MarkupPercent uint           `json:"markup_percent"`
 	Models        []CatalogModel `json:"models"`
@@ -98,7 +97,7 @@ func CatalogFor(terms Terms) Catalog {
 		in, out := prices[upstream].USDPerMTok()
 		d := detailOf(upstream)
 		model := CatalogModel{ID: ServedModel(upstream), Name: d.name, Uncensored: d.uncensored,
-			MaxInputTokens: d.maxInput, MaxOutputTokens: o.maxOutput, InputUSDPerMTok: in, OutputUSDPerMTok: out,
+			MaxInputTokens: o.maxInput, MaxOutputTokens: o.maxOutput, InputUSDPerMTok: in, OutputUSDPerMTok: out,
 			Provider: o.members[0].Provider, Tier: Tier, UpstreamID: upstream}
 		if len(o.members) > 1 {
 			model.Provider = ProviderClass
@@ -109,7 +108,6 @@ func CatalogFor(terms Terms) Catalog {
 		models = append(models, model)
 	}
 	slices.SortFunc(models, func(a, b CatalogModel) int { return strings.Compare(a.ID, b.ID) })
-	return Catalog{Limits: MeasuredLimits(), ListAsOf: ListAsOf, ListSource: ListSource, ListSources: PriceLists(),
-		MarkupPercent: MarkupPercent, Models: models,
+	return Catalog{Limits: MeasuredLimits(), ListSources: PriceLists(), MarkupPercent: MarkupPercent, Models: models,
 		PayTo: terms.Treasury, Networks: []string{terms.Network}, Asset: terms.Asset}
 }

@@ -20,11 +20,9 @@ import (
 
 const catalogTag = "sealedin-catalog-v3"
 
-// demoContent carries an ampersand in list_source: jq prints it raw, so the preimage must not HTML-escape.
+// demoContent carries an ampersand in a list url: jq prints it raw, so the preimage must not HTML-escape.
 func demoContent() gateway.Catalog {
 	return gateway.Catalog{
-		ListAsOf:   "2026-11-03",
-		ListSource: "https://example.test/list?a=1&b=<2>",
 		ListSources: []gateway.PriceList{{Provider: gateway.ProviderChutes, URL: "https://example.test/list?a=1&b=<2>",
 			AsOf: "2026-11-03"}},
 		Limits:        gateway.MeasuredLimits(),
@@ -69,8 +67,9 @@ func TestCatalogMessageMatchesJq(t *testing.T) {
 	body := msg[len(catalogTag)+1:]
 	require.True(t, strings.HasPrefix(string(body), `{"asset":"MintAddress","fee_payer":"FeePayerAddress",`+
 		`"issued_at":1800000000,"limits":{"call_timeout_seconds":600,`))
-	require.Contains(t, string(body), `"list_as_of":"2026-11-03","list_source":"https://example.test/list?a=1&b=<2>",`+
-		`"list_sources":[{"as_of":"2026-11-03","provider":"chutes","url":"https://example.test/list?a=1&b=<2>"}],`)
+	require.NotContains(t, string(body), "list_as_of")
+	require.Contains(t, string(body), `"min_purchase_usd":"5",`)
+	require.Contains(t, string(body), `"list_sources":[{"as_of":"2026-11-03","provider":"chutes","url":"https://example.test/list?a=1&b=<2>"}],`)
 	require.Contains(t, string(body), `"networks":["solana:test"],"pay_to":"TreasuryAddress","pubkey":`)
 	require.Contains(t, string(body), `"models":[{"id":"chutes/org/a-TEE","input_usd_per_mtok":"1.3125",`)
 
