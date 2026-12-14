@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -117,6 +118,39 @@ func TestSetBudgetChangesTheBudgetAndMetadataTogether(t *testing.T) {
 	require.Equal(t, map[string]any{"a": "b"}, info.Metadata)
 	require.Equal(t, "alice", info.Alias)
 	require.Error(t, gw.SetBudget(t.Context(), "sk-nobody", 1, nil))
+}
+
+// Every key comes back, however many pages the gateway splits them into.
+func TestKeysReadsEveryPage(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	gw := fake.Client(t)
+	const issued = 205
+	for i := range issued {
+		_, err := gw.Issue(t.Context(), "key-"+strconv.Itoa(i), usage.KeyLimits{MaxBudgetUSD: 1, Models: []string{"m"}, RPMLimit: 1})
+		require.NoError(t, err)
+	}
+	keys, err := gw.Keys(t.Context())
+	require.NoError(t, err)
+	require.Len(t, keys, issued)
+	seen := map[string]bool{}
+	for _, key := range keys {
+		require.Len(t, key.Token, 64)
+		seen[key.Alias] = true
+	}
+	require.Len(t, seen, issued)
+}
+
+func TestSetModelsChangesTheScopeOnly(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	gw := fake.Client(t)
+	issued, err := gw.Issue(t.Context(), "alice", usage.KeyLimits{MaxBudgetUSD: 3, Models: []string{"a"}, RPMLimit: 9,
+		Metadata: map[string]any{"note": "kept"}})
+	require.NoError(t, err)
+	require.NoError(t, gw.SetModels(t.Context(), usage.TokenHash(issued.Key), []string{"a", "b"}))
+	require.Equal(t, usage.KeyInfo{Alias: "alice", MaxBudgetUSD: 3, RPMLimit: 9, Models: []string{"a", "b"},
+		Metadata: map[string]any{"note": "kept"}}, fake.Key(issued.Key))
 }
 
 // A second key under one alias is refused at the gateway when the first is already there.

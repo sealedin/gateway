@@ -33,6 +33,10 @@ const (
 	// gatewayTimeout must stay below writeTimeout so a slow LiteLLM yields a 502, not a torn reply; the scripts'
 	// --max-time 15 sits above both.
 	gatewayTimeout = 8 * time.Second
+	// modelSyncAttempts and modelSyncWait bound the wait for the gateway before old keys get this release's catalog:
+	// ten minutes, after which the operator's route remains.
+	modelSyncAttempts = 40
+	modelSyncWait     = 15 * time.Second
 	// defaultMasterKeyFile is where the attested identity hands the derived master key to the gateway: a tmpfs volume
 	// of the measured compose, so the gateway needs no agent socket of its own.
 	defaultMasterKeyFile = "/run/sealedin/litellm-master-key"
@@ -93,7 +97,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return exitError
 	}
 	logger.Info("identity ready", "pubkey", identity.PublicKeyHex(), "attested", identity.Attested())
-	issuer, err := keyIssuer(ctx, *gatewayURL, *masterKeyFile, enclave.DeriveKey, logger)
+	issuer, err := startKeyIssuer(ctx, *gatewayURL, *masterKeyFile, logger)
 	if err != nil {
 		logger.Error("key issuance init failed", "err", err)
 		return exitError
@@ -143,6 +147,17 @@ func newServer(addr string, handler http.Handler) *http.Server {
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 	}
+}
+
+// startKeyIssuer wires key issuance and, in the background, gives the keys of an earlier release this release's
+// catalog once the gateway is up; a failure of that pass only logs.
+func startKeyIssuer(ctx context.Context, gatewayURL, masterKeyFile string, logger *slog.Logger) (*keys.Service, error) {
+	issuer, err := keyIssuer(ctx, gatewayURL, masterKeyFile, enclave.DeriveKey, logger)
+	if err != nil {
+		return nil, err
+	}
+	go issuer.SyncModelsAtStart(ctx, modelSyncAttempts, modelSyncWait)
+	return issuer, nil
 }
 
 // keySource is enclave.DeriveKey's shape, injected so the three startup branches are testable without an agent.

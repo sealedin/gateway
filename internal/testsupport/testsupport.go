@@ -114,6 +114,22 @@ func (g *FakeGateway) SetMetadataField(key, field string, value any) {
 	live.Metadata = metadata
 }
 
+// SetModels overwrites the scope of a live key, as a key issued under an earlier catalog carries it.
+func (g *FakeGateway) SetModels(key string, models []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.live[usage.TokenHash(key)].Models = models
+}
+
+// Key is a live key as the stub holds it, by raw value or token hash.
+func (g *FakeGateway) Key(key string) usage.KeyInfo {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	live := g.live[usage.TokenHash(key)]
+	return usage.KeyInfo{Alias: live.Alias, MaxBudgetUSD: live.MaxBudget, RPMLimit: live.RPMLimit,
+		Models: slices.Clone(live.Models), Metadata: maps.Clone(live.Metadata), Blocked: live.Blocked}
+}
+
 // Delete removes a key, as an operator cleaning up does.
 func (g *FakeGateway) Delete(key string) {
 	g.mu.Lock()
@@ -195,10 +211,38 @@ func (g *FakeGateway) fields(token string, key *liveKey) map[string]any {
 		"rpm_limit": key.RPMLimit, "models": key.Models, "metadata": key.Metadata, "blocked": key.Blocked}
 }
 
+// maxKeyPage is the largest page the pinned LiteLLM serves from /key/list.
+const maxKeyPage = 100
+
+// listAll is /key/list without a filter: every key, a page at a time, in a stable order.
+func (g *FakeGateway) listAll(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	if page < 1 || size < 1 || size > maxKeyPage {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		return
+	}
+	g.mu.Lock()
+	tokens := slices.Sorted(maps.Keys(g.live))
+	pages := (len(tokens) + size - 1) / size
+	keys := []map[string]any{}
+	for _, token := range tokens[min((page-1)*size, len(tokens)):min(page*size, len(tokens))] {
+		keys = append(keys, g.fields(token, g.live[token]))
+	}
+	g.mu.Unlock()
+	assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"keys": keys, "total_count": len(tokens),
+		"current_page": page, "total_pages": pages}), "testsupport: key/list reply")
+}
+
 // list is the exact alias filter with full objects, as LiteLLM's /key/list answers it.
 func (g *FakeGateway) list(t *testing.T) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.Query().Has("key_alias") {
+			g.listAll(t, w, r)
+			return
+		}
 		alias := r.URL.Query().Get("key_alias")
 		keys := make([]map[string]any, 0, 1)
 		g.mu.Lock()
@@ -248,6 +292,12 @@ func (g *FakeGateway) update(t *testing.T) http.HandlerFunc {
 		}
 		if v, set := body["metadata"].(map[string]any); set {
 			key.Metadata = v
+		}
+		if raw, set := body["models"].([]any); set {
+			key.Models = nil
+			for _, m := range raw {
+				key.Models = append(key.Models, fmt.Sprint(m))
+			}
 		}
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"key": param}), "testsupport: key/update reply")
 	}
