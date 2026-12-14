@@ -124,7 +124,7 @@ func wire(policyPath, nearAIPath, apiKey, nearAIKey string, logger *slog.Logger)
 	if err != nil {
 		return nil, err
 	}
-	router, err := egress.NewRouter(map[string]upstream.Provider{gateway.Provider: provider, gateway.ProviderNearAI: nearAI},
+	router, err := egress.NewRouter(map[string]upstream.Provider{gateway.ProviderChutes: provider, gateway.ProviderNearAI: nearAI},
 		routes(), egress.FirstTokenDeadline, logger)
 	if err != nil {
 		return nil, err

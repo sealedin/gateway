@@ -77,6 +77,11 @@ func TestValidate(t *testing.T) {
 			wantErr: "not an egress-routed confidential id",
 		},
 		{
+			name:    "a class member under its own name rejected",
+			list:    newList("chutes/Qwen/Qwen3.8-27B-TEE", gateway.EgressBase, "hosted_vllm/Qwen/Qwen3.8-27B-TEE"),
+			wantErr: "not an egress-routed confidential id",
+		},
+		{
 			name:    "other provider prefix rejected",
 			list:    newList("native", gateway.EgressBase, "chutes/zai-org/GLM-5.2-TEE"),
 			wantErr: "not an egress-routed confidential id",
@@ -189,6 +194,8 @@ func TestCatalogModelsMatchBakedCatalog(t *testing.T) {
 	served := make([]string, 0, len(list.ModelList))
 	for _, e := range list.ModelList {
 		served = append(served, e.ModelName)
+		// Each name sells its own model: prices and limits are checked by model, so a swapped pair would pass them.
+		require.Equal(t, gateway.ServedModel(strings.TrimPrefix(e.Params.Model, "hosted_vllm/")), e.ModelName)
 	}
 
 	models := gateway.CatalogModels()

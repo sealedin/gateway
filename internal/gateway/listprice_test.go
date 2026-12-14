@@ -67,8 +67,9 @@ func measuredList(t *testing.T) listSheet {
 	decodeYAML(t, "chutes-prices.yaml", &chutes)
 	decodeYAML(t, "nearai-prices.yaml", &nearai)
 	require.Equal(t, gateway.NearAIListAsOf, nearai.AsOf)
+	require.Equal(t, gateway.ListAsOf, gateway.NearAIListAsOf, "the signed catalog dates one list: both are taken on one day")
 	require.Equal(t, gateway.NearAIListSource, nearai.Source)
-	lists := map[string]map[string]listEntry{gateway.Provider: chutes.Models, gateway.ProviderNearAI: nearai.Models}
+	lists := map[string]map[string]listEntry{gateway.ProviderChutes: chutes.Models, gateway.ProviderNearAI: nearai.Models}
 	sold := listSheet{AsOf: chutes.AsOf, Source: chutes.Source, MarkupPercent: chutes.MarkupPercent, Models: map[string]listEntry{}}
 	members := map[gateway.Member]bool{}
 	for _, class := range gateway.Classes() {
@@ -111,7 +112,7 @@ func TestClassMembersRunCheapestFirst(t *testing.T) {
 	var chutes, nearai listSheet
 	decodeYAML(t, "chutes-prices.yaml", &chutes)
 	decodeYAML(t, "nearai-prices.yaml", &nearai)
-	lists := map[string]listSheet{gateway.Provider: chutes, gateway.ProviderNearAI: nearai}
+	lists := map[string]listSheet{gateway.ProviderChutes: chutes, gateway.ProviderNearAI: nearai}
 	listedOf := func(member gateway.Member) listEntry {
 		entry, ok := lists[member.Provider].Models[member.Model]
 		require.True(t, ok, "%s is not on the %s list", member.Model, member.Provider)
@@ -140,15 +141,15 @@ func TestCatalogIsTheDecidedOne(t *testing.T) {
 		"qwen3.8-27b":                                   {gateway.ProviderClass, "0.06", "1.35"},
 		"qwen3.8-27b-uncensored":                        {gateway.ProviderClass, "0.06", "1.5"},
 		"deepseek-v4.1-flash-uncensored":                {gateway.ProviderClass, "0.35", "1.4"},
-		"chutes/moonshotai/Kimi-K3-TEE":                 {gateway.Provider, "1.85", "9.5"},
-		"chutes/zai-org/GLM-5.2-TEE":                    {gateway.Provider, "1.25", "3.95"},
-		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {gateway.Provider, "0.165", "0.55"},
-		"chutes/coder3101/gemma-4-31B-it-heretic-TEE":   {gateway.Provider, "0.4", "1.2"},
-		"chutes/Qwen/Qwen4-35B-A3B-TEE":                 {gateway.Provider, "0.029", "0.175"},
-		"chutes/google/gemma-4-26B-A4B-it-TEE":          {gateway.Provider, "0.032", "0.117"},
-		"chutes/google/gemma-4-31B-turbo-TEE":           {gateway.Provider, "0.12", "0.37"},
-		"chutes/thinkingmachines/Inkling-2-Mini-TEE":    {gateway.Provider, "0.0241", "0.0965"},
-		"chutes/Amazon-FMR/Ergo-TEE":                    {gateway.Provider, "0.85", "2.65"},
+		"chutes/moonshotai/Kimi-K3-TEE":                 {gateway.ProviderChutes, "1.85", "9.5"},
+		"chutes/zai-org/GLM-5.2-TEE":                    {gateway.ProviderChutes, "1.25", "3.95"},
+		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {gateway.ProviderChutes, "0.165", "0.55"},
+		"chutes/coder3101/gemma-4-31B-it-heretic-TEE":   {gateway.ProviderChutes, "0.4", "1.2"},
+		"chutes/Qwen/Qwen4-35B-A3B-TEE":                 {gateway.ProviderChutes, "0.029", "0.175"},
+		"chutes/google/gemma-4-26B-A4B-it-TEE":          {gateway.ProviderChutes, "0.032", "0.117"},
+		"chutes/google/gemma-4-31B-turbo-TEE":           {gateway.ProviderChutes, "0.12", "0.37"},
+		"chutes/thinkingmachines/Inkling-2-Mini-TEE":    {gateway.ProviderChutes, "0.0241", "0.0965"},
+		"chutes/Amazon-FMR/Ergo-TEE":                    {gateway.ProviderChutes, "0.85", "2.65"},
 		"nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017":   {gateway.ProviderNearAI, "0.3", "1.2"},
 		"nearai/z-ai/glm-5.3-flash":                     {gateway.ProviderNearAI, "0.08", "0.5"},
 	}
@@ -164,7 +165,9 @@ func TestCatalogIsTheDecidedOne(t *testing.T) {
 	} {
 		require.NotContains(t, gateway.CatalogModels(), gone)
 	}
-	chutes := func(model string) gateway.Member { return gateway.Member{Provider: gateway.Provider, Model: model} }
+	chutes := func(model string) gateway.Member {
+		return gateway.Member{Provider: gateway.ProviderChutes, Model: model}
+	}
 	nearAI := func(model string) gateway.Member {
 		return gateway.Member{Provider: gateway.ProviderNearAI, Model: model}
 	}
@@ -185,7 +188,7 @@ func TestRoutes(t *testing.T) {
 	routes := gateway.Routes()
 	require.Len(t, routes, len(gateway.CatalogModels()))
 	require.Equal(t, []gateway.Member{{Provider: gateway.ProviderNearAI, Model: "z-ai/glm-5.3-flash"}}, routes["z-ai/glm-5.3-flash"])
-	require.Equal(t, []gateway.Member{{Provider: gateway.Provider, Model: "zai-org/GLM-5.2-TEE"}}, routes["zai-org/GLM-5.2-TEE"])
+	require.Equal(t, []gateway.Member{{Provider: gateway.ProviderChutes, Model: "zai-org/GLM-5.2-TEE"}}, routes["zai-org/GLM-5.2-TEE"])
 	for _, class := range gateway.Classes() {
 		for _, member := range class.Members {
 			require.NotContains(t, routes, member.Model)

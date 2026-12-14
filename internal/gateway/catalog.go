@@ -5,11 +5,11 @@ import (
 	"strings"
 )
 
-// Provider and Tier name the first upstream and what every catalog model is: a GPU TEE instance behind the attested
+// ProviderChutes and Tier name the first upstream and what every catalog model is: a GPU TEE instance behind the attested
 // egress, at Chutes, at NEAR AI or, for a class, at either.
 const (
-	Provider = "chutes"
-	Tier     = "gpu-tee"
+	ProviderChutes = "chutes"
+	Tier           = "gpu-tee"
 )
 
 // CatalogModel is one priced model of the signed catalog.

@@ -26,16 +26,16 @@ type Class struct {
 func Classes() []Class {
 	return []Class{
 		{ID: "qwen3.8-27b", Members: []Member{
-			{Provider: Provider, Model: chutesQwen},
+			{Provider: ProviderChutes, Model: chutesQwen},
 			{Provider: ProviderNearAI, Model: nearAIQwen},
 		}},
 		{ID: "qwen3.8-27b-uncensored", Members: []Member{
 			{Provider: ProviderNearAI, Model: nearAIQwenAbliterated},
-			{Provider: Provider, Model: chutesQwenUncensored},
+			{Provider: ProviderChutes, Model: chutesQwenUncensored},
 		}},
 		{ID: "deepseek-v4.1-flash-uncensored", Members: []Member{
 			{Provider: ProviderNearAI, Model: nearAIDeepSeekAbliterated},
-			{Provider: Provider, Model: chutesDeepSeekUncensored},
+			{Provider: ProviderChutes, Model: chutesDeepSeekUncensored},
 		}},
 	}
 }
@@ -70,9 +70,9 @@ const (
 func nearAIList() map[string]listed {
 	return map[string]listed{
 		nearAIQwen: {
-			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: maxOutputQwen},
+			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: 65_536},
 		nearAIQwenAbliterated: {
-			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: maxOutputQwen},
+			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: 65_536},
 		nearAIDeepSeekAbliterated: {
 			Price: Price{InputMicroUSDPerMTok: 300_000, OutputMicroUSDPerMTok: 1_200_000}},
 		"deepseek-ai/DeepSeek-V4.1-Flash-1017": {
@@ -93,16 +93,26 @@ func chutesList() map[string]listed {
 
 // lists is the list of each upstream, by provider.
 func lists() map[string]map[string]listed {
-	return map[string]map[string]listed{Provider: chutesList(), ProviderNearAI: nearAIList()}
+	return map[string]map[string]listed{ProviderChutes: chutesList(), ProviderNearAI: nearAIList()}
 }
 
 // sold is what each served id costs before the markup and may produce, with the members behind it: every class, and
-// every listed model that is not a member of one, under its upstream id.
+// every listed model that is not a member of one, under its upstream id. The ids share one space whatever the upstream,
+// so the same id twice, or a model sold alone without an output limit, is a broken table and stops the start.
 func sold() map[string]offer {
 	offers := make(map[string]offer)
 	member := make(map[Member]bool)
+	add := func(id string, o offer) {
+		if _, taken := offers[id]; taken {
+			panic("gateway: catalog id sold twice: " + id)
+		}
+		if o.maxOutput <= 0 {
+			panic("gateway: catalog id without an output limit: " + id)
+		}
+		offers[id] = o
+	}
 	for _, c := range Classes() {
-		offers[c.ID] = offer{Price: c.listPrice(), maxOutput: c.maxOutput(), members: c.Members}
+		add(c.ID, offer{listed: listed{c.listPrice(), c.maxOutput()}, members: c.Members})
 		for _, m := range c.Members {
 			member[m] = true
 		}
@@ -110,7 +120,7 @@ func sold() map[string]offer {
 	for provider, list := range lists() {
 		for model, l := range list {
 			if m := (Member{Provider: provider, Model: model}); !member[m] {
-				offers[model] = offer{listed: l, members: []Member{m}}
+				add(model, offer{listed: l, members: []Member{m}})
 			}
 		}
 	}
