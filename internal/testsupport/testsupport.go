@@ -39,6 +39,7 @@ type liveKey struct {
 	Models    []string
 	Metadata  map[string]any
 	Blocked   bool
+	seq       int // order of creation
 }
 
 // FakeGateway is a LiteLLM admin stub: exported fields configure responses, accessors read recorded state back.
@@ -48,8 +49,13 @@ type FakeGateway struct {
 	Activity  []ActivityRow // what /user/daily/activity aggregates
 	// OmitListTotals drops total_pages and total_count from the unfiltered /key/list, as a changed gateway might.
 	OmitListTotals bool
+	// IgnoreListOrder serves the unfiltered /key/list newest first whatever order is asked, as a changed gateway might.
+	IgnoreListOrder bool
+	// OnListPage runs before a page of the unfiltered /key/list is served, to play a key issued during a read.
+	OnListPage func(page int)
 
 	mu              sync.Mutex
+	seq             int             // keys created so far
 	fail            map[string]bool // admin paths that answer 500, to play a gateway going down mid-flow
 	calls           map[string]int  // authorized requests served or failed, by admin path
 	refuseUpdate    map[string]bool // token hashes whose /key/update answers 500
@@ -221,7 +227,8 @@ func (g *FakeGateway) mint(call *GenerateCall) error {
 	}
 	// The pinned LiteLLM upserts on the token with an empty update: a repeat succeeds and changes nothing.
 	if _, taken := g.live[usage.TokenHash(call.Key)]; !taken {
-		g.live[usage.TokenHash(call.Key)] = &liveKey{Alias: call.Alias, MaxBudget: call.MaxBudget, RPMLimit: call.RPMLimit,
+		g.seq++
+		g.live[usage.TokenHash(call.Key)] = &liveKey{seq: g.seq, Alias: call.Alias, MaxBudget: call.MaxBudget, RPMLimit: call.RPMLimit,
 			Models: call.Models, Metadata: call.Metadata, Blocked: call.Blocked}
 	}
 	return nil
@@ -235,7 +242,8 @@ func (g *FakeGateway) fields(token string, key *liveKey) map[string]any {
 // maxKeyPage is the largest page the pinned LiteLLM serves from /key/list.
 const maxKeyPage = 100
 
-// listAll is /key/list without a filter: every key, a page at a time, in a stable order.
+// listAll is /key/list without a filter: every key, a page at a time. As the pinned LiteLLM serves it: newest first,
+// or oldest first when asked with sort_by=created_at and sort_order=asc, each reply with the totals of its moment.
 func (g *FakeGateway) listAll(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	t.Helper()
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -244,8 +252,15 @@ func (g *FakeGateway) listAll(t *testing.T, w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		return
 	}
+	if g.OnListPage != nil {
+		g.OnListPage(page)
+	}
 	g.mu.Lock()
-	tokens := slices.Sorted(maps.Keys(g.live))
+	tokens := slices.SortedFunc(maps.Keys(g.live), func(a, b string) int { return g.live[b].seq - g.live[a].seq })
+	query := r.URL.Query()
+	if !g.IgnoreListOrder && query.Get("sort_by") == "created_at" && query.Get("sort_order") == "asc" {
+		slices.Reverse(tokens)
+	}
 	pages := (len(tokens) + size - 1) / size
 	keys := []map[string]any{}
 	for _, token := range tokens[min((page-1)*size, len(tokens)):min(page*size, len(tokens))] {

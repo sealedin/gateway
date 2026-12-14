@@ -1238,6 +1238,10 @@
                       "type": "integer",
                       "description": "Keys the gateway refused to change"
                     },
+                    "skipped": {
+                      "type": "integer",
+                      "description": "Keys left alone: their model list is empty or names an id never sold here"
+                    },
                     "partial": {
                       "type": "boolean",
                       "description": "The time ran out before every key was reached"
@@ -1431,7 +1435,7 @@
             }
           },
           "markup_percent": {
-            "type": "number"
+            "type": "integer"
           },
           "pay_to": {
             "type": "string",

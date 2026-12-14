@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +33,7 @@ func TestModelsSyncScopesOlderKeysToTheCatalog(t *testing.T) {
 
 	status, body, raw := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
 	require.Equal(t, http.StatusOK, status, raw)
-	require.Equal(t, counts(2, 1, 0), body)
+	require.Equal(t, counts(2, 1, 0, 0), body)
 
 	after := fake.Key(older)
 	require.ElementsMatch(t, gateway.CatalogModels(), after.Models)
@@ -41,7 +43,7 @@ func TestModelsSyncScopesOlderKeysToTheCatalog(t *testing.T) {
 
 	status, body, _ = call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
 	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, counts(2, 0, 0), body, "a repeat changes nothing")
+	require.Equal(t, counts(2, 0, 0, 0), body, "a repeat changes nothing")
 }
 
 // A key with no model list is not one this service issued: it is left as it is.
@@ -54,7 +56,7 @@ func TestModelsSyncLeavesAnUnscopedKeyAlone(t *testing.T) {
 
 	status, body, raw := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
 	require.Equal(t, http.StatusOK, status, raw)
-	require.Equal(t, counts(1, 0, 0), body)
+	require.Equal(t, counts(1, 0, 0, 1), body)
 	require.Empty(t, fake.Key(issued.Key).Models)
 }
 
@@ -87,7 +89,7 @@ func TestModelsSyncCountsAFailedKeyAndGoesOn(t *testing.T) {
 
 	status, body, raw := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
 	require.Equal(t, http.StatusOK, status, raw)
-	require.Equal(t, counts(2, 1, 1), body)
+	require.Equal(t, counts(2, 1, 1, 0), body)
 	require.ElementsMatch(t, gateway.CatalogModels(), fake.Key(served).Models)
 	require.Len(t, fake.Key(refused).Models, 1)
 }
@@ -105,9 +107,51 @@ func TestModelsSyncLeavesAForeignScopeAlone(t *testing.T) {
 
 	status, body, raw := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
 	require.Equal(t, http.StatusOK, status, raw)
-	require.Equal(t, counts(2, 1, 0), body)
+	require.Equal(t, counts(2, 1, 0, 1), body)
 	require.Equal(t, scope, fake.Key(foreign).Models)
 	require.ElementsMatch(t, gateway.CatalogModels(), fake.Key(retired).Models)
+}
+
+// The scopes a pass takes for ours and the ones it leaves alone and counts as skipped.
+func TestModelsSyncOwnershipRule(t *testing.T) {
+	t.Parallel()
+	current, retired := gateway.CatalogModels(), gateway.RetiredModels()
+	cases := map[string]struct {
+		scope   []string
+		rewrite bool
+	}{
+		"retired ids only":            {retired, true},
+		"current and retired mixed":   {[]string{current[0], retired[0]}, true},
+		"one id twice":                {[]string{current[0], current[0]}, true},
+		"a part of the catalog":       {current[:2], true},
+		"the catalog already":         {current, false},
+		"empty: every model":          {[]string{}, false},
+		"a wildcard":                  {[]string{"*"}, false},
+		"a group of the gateway":      {[]string{"all-team-models"}, false},
+		"an id never sold":            {[]string{current[0], "someone/elses-model"}, false},
+		"an id of ours in other case": {[]string{strings.ToUpper(current[0])}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv, fake := newService(t, nil)
+			token := issueKey(t, srv, "key", 5)
+			fake.SetModels(token, tc.scope)
+			status, body, raw := call(t, srv, http.MethodPost, "/v1/keys/models", operatorKey, "")
+			require.Equal(t, http.StatusOK, status, raw)
+			if tc.rewrite {
+				require.Equal(t, counts(1, 1, 0, 0), body)
+				require.ElementsMatch(t, current, fake.Key(token).Models)
+				return
+			}
+			skipped := 1
+			if slices.Equal(tc.scope, current) {
+				skipped = 0
+			}
+			require.Equal(t, counts(1, 0, 0, skipped), body)
+			require.Equal(t, tc.scope, fake.Key(token).Models)
+		})
+	}
 }
 
 func TestModelsSyncFailsWhenTheKeysCannotBeRead(t *testing.T) {
@@ -243,6 +287,42 @@ func TestSyncModelsAtStartRetriesUntilTheGatewayAnswers(t *testing.T) {
 	require.Equal(t, 1, fake.Calls("/key/update"))
 }
 
+// A pass of the operator's that holds the keys at start is waited out: the start then runs its own, since the
+// operator's may have ended partial.
+func TestSyncModelsAtStartWaitsOutARunningPass(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	client := fake.Client(t)
+	reading, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	client.HTTP = &http.Client{Transport: onPath{next: http.DefaultTransport, path: "/key/list", do: func() {
+		once.Do(func() { close(reading); <-release })
+	}}}
+	var log lockedBuffer
+	svc := syncService(client, &log)
+	first := make(chan error, 1)
+	go func() {
+		_, err := svc.SyncModels(context.WithoutCancel(t.Context()))
+		first <- err
+	}()
+	<-reading
+	done := make(chan struct{})
+	go func() {
+		svc.SyncModelsAtStart(t.Context(), time.Minute, time.Millisecond)
+		close(done)
+	}()
+	require.Eventually(t, func() bool { return strings.Contains(log.String(), "not synced yet") }, 5*time.Second, time.Millisecond)
+	select {
+	case <-done:
+		require.Fail(t, "the start gave up while a pass was running")
+	default:
+	}
+	close(release)
+	require.NoError(t, <-first)
+	<-done
+	require.Equal(t, 2, fake.Calls("/key/list"), "the operator's pass, then the start's own")
+}
+
 // A pass that read the keys ends the start, whatever it left: a key the gateway keeps refusing is not tried for ever.
 func TestSyncModelsAtStartStopsAfterOneCompletePass(t *testing.T) {
 	t.Parallel()
@@ -314,6 +394,7 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-func counts(all, updated, failed int) map[string]any {
-	return map[string]any{"keys": float64(all), "updated": float64(updated), "failed": float64(failed), "partial": false}
+func counts(all, updated, failed, skipped int) map[string]any {
+	return map[string]any{"keys": float64(all), "updated": float64(updated), "failed": float64(failed),
+		"skipped": float64(skipped), "partial": false}
 }

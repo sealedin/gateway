@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -433,7 +434,6 @@ func TestCatalogDescribesEveryModel(t *testing.T) {
 // A retired id is one a key may still carry: never one that is sold.
 func TestRetiredModelsAreNotSold(t *testing.T) {
 	t.Parallel()
-	require.Len(t, gateway.RetiredModels(), 6)
 	for _, id := range gateway.RetiredModels() {
 		require.NotContains(t, gateway.CatalogModels(), id)
 	}
@@ -487,4 +487,37 @@ func TestCatalogLimitsAreTheEnforcedOnes(t *testing.T) {
 		require.NoError(t, yaml.Unmarshal(raw, &policy))
 		require.Equal(t, time.Duration(got.UpstreamReattestSeconds)*time.Second, policy.ReattestInterval, name)
 	}
+}
+
+// everSold is every id this gateway has sold, in any release. A model that leaves the catalog stays here and must be
+// added to RetiredModels, or the keys that still carry it are skipped by the scope pass for good: removing a model
+// fails this test until both lists are edited.
+func everSold() []string {
+	return []string{
+		"qwen3.8-27b",
+		"qwen3.8-27b-uncensored",
+		"deepseek-v4.1-flash-uncensored",
+		"chutes/moonshotai/Kimi-K3-TEE",
+		"chutes/zai-org/GLM-5.2-TEE",
+		"chutes/Amazon-FMR/Ergo-TEE",
+		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
+		"chutes/coder3101/gemma-4-31B-it-heretic-TEE",
+		"chutes/Qwen/Qwen4-35B-A3B-TEE",
+		"chutes/google/gemma-4-26B-A4B-it-TEE",
+		"chutes/google/gemma-4-31B-turbo-TEE",
+		"chutes/thinkingmachines/Inkling-2-Mini-TEE",
+		"nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+		"nearai/z-ai/glm-5.3-flash",
+		"chutes/Qwen/Qwen3.5-397B-A17B-TEE",
+		"chutes/deepseek-ai/DeepSeek-V4-Flash-0731-TEE",
+		"chutes/OpenUncensored/Inkling-2-Mini-Uncensored-TEE",
+		"chutes/Qwen/Qwen3.8-27B-TEE",
+		"chutes/orcarouter/Qwen3.8-27B-Uncensored-TEE",
+		"chutes/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+	}
+}
+
+func TestSoldAndRetiredAreEveryIDEverSold(t *testing.T) {
+	t.Parallel()
+	require.ElementsMatch(t, everSold(), slices.Concat(gateway.CatalogModels(), gateway.RetiredModels()))
 }

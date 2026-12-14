@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,6 +35,7 @@ func goRoutes(t *testing.T, dir string) []string {
 		if name := entry.Name(); strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
 			file, parseErr := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, 0)
 			require.NoError(t, parseErr)
+			src.constants(file)
 			ast.Inspect(file, src.collect)
 		}
 	}
@@ -53,18 +55,32 @@ type routeSource struct {
 	calls  []ast.Expr
 }
 
-func (s *routeSource) collect(n ast.Node) bool {
-	switch node := n.(type) {
-	case *ast.ValueSpec:
-		for i, name := range node.Names {
-			if i < len(node.Values) {
-				s.consts[name.Name] = node.Values[i]
+// constants records the constants a file declares at package level: a local name or a variable never stands for one.
+func (s *routeSource) constants(file *ast.File) {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, isValue := spec.(*ast.ValueSpec)
+			if !isValue {
+				continue
+			}
+			for i, name := range value.Names {
+				if i < len(value.Values) {
+					s.consts[name.Name] = value.Values[i]
+				}
 			}
 		}
-	case *ast.CallExpr:
-		sel, ok := node.Fun.(*ast.SelectorExpr)
-		if ok && (sel.Sel.Name == "HandleFunc" || sel.Sel.Name == "Handle") && len(node.Args) > 0 {
-			s.calls = append(s.calls, node.Args[0])
+	}
+}
+
+func (s *routeSource) collect(n ast.Node) bool {
+	if call, ok := n.(*ast.CallExpr); ok {
+		sel, isSel := call.Fun.(*ast.SelectorExpr)
+		if isSel && (sel.Sel.Name == "HandleFunc" || sel.Sel.Name == "Handle") && len(call.Args) > 0 {
+			s.calls = append(s.calls, call.Args[0])
 		}
 	}
 	return true
@@ -164,8 +180,8 @@ func describedRoutes(t *testing.T, doc apiDoc) []describedRoute {
 
 // docs/openapi.json describes exactly the routes that exist. Behind the edge: every route the identity and the sales
 // service register, method and path, and every path the edge hands to the gateway. Outside it, under a server of their
-// own: routes the coin payment and bonus services register. A route added to a service without a description fails
-// here, whatever prefix the edge already forwards.
+// own: every route the coin payment and bonus services register, but the ones notDescribed names. A route added to a
+// service without a description fails here, whatever prefix the edge already forwards.
 func TestAPIDescriptionListsTheRoutes(t *testing.T) {
 	t.Parallel()
 	doc, _ := readAPIDoc(t)
@@ -191,27 +207,74 @@ func TestAPIDescriptionListsTheRoutes(t *testing.T) {
 	for _, route := range behindEdge {
 		require.Contains(t, described, route, "registered, but docs/openapi.json does not describe it")
 	}
+	for server, routes := range outside {
+		for _, route := range routes {
+			if !slices.Contains(notDescribed(), route) {
+				require.Contains(t, described, route, "%s registers it, but docs/openapi.json does not describe it", server)
+			}
+		}
+	}
+	for _, route := range notDescribed() {
+		require.NotContains(t, described, route, "described after all: take it off the exemptions")
+		require.Contains(t, slices.Concat(outside["https://pay.sealedin.ai"], outside["https://bonus.sealedin.ai"]), route,
+			"an exemption for a route nobody registers")
+	}
 	for _, path := range proxied {
 		require.Contains(t, doc.Paths, path, "the edge routes it, but docs/openapi.json does not describe it")
 	}
 }
 
-// jsonFields is the JSON names of a struct's fields, embedded structs included.
-func jsonFields(typ reflect.Type) []string {
-	var names []string
+// notDescribed is the routes outside the edge that the description leaves out on purpose: no client calls them. A
+// browser is sent to the two of the bonus flow by a redirect, the payment processor calls the callback, and the
+// preflight is the browser's own.
+func notDescribed() []string {
+	return []string{"GET /x/start", "GET /x/callback", "GET /pay/callback", "OPTIONS /pay/"}
+}
+
+// jsonFields is the JSON name of each field of a struct, embedded structs included, with the type a description
+// gives a value of its Go kind.
+func jsonFields(t *testing.T, typ reflect.Type) map[string]string {
+	t.Helper()
+	fields := map[string]string{}
 	for field := range typ.Fields() {
 		if field.Anonymous {
-			names = append(names, jsonFields(field.Type)...)
+			maps.Copy(fields, jsonFields(t, field.Type))
 			continue
 		}
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		names = append(names, name)
+		fields[name] = schemaType(t, field.Type)
 	}
-	return names
+	return fields
 }
 
-// The Catalog schema names exactly the fields the reply carries, at every level: a field added to the Go types
-// without its description, or described without existing, fails here.
+// schemaType is the OpenAPI type of a Go type's JSON form.
+func schemaType(t *testing.T, typ reflect.Type) string {
+	t.Helper()
+	switch typ.Kind() { //nolint:exhaustive // the kinds a reply is built from; any other fails below
+	case reflect.String:
+		return "string"
+	case reflect.Bool:
+		return "boolean"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "integer"
+	case reflect.Float32, reflect.Float64:
+		return "number"
+	case reflect.Slice, reflect.Array:
+		return "array"
+	case reflect.Struct, reflect.Map:
+		return "object"
+	case reflect.Pointer:
+		return schemaType(t, typ.Elem())
+	default:
+		require.Failf(t, "no schema type", "%s", typ)
+		return ""
+	}
+}
+
+// The Catalog schema names exactly the fields the reply carries, each with the type its Go field encodes to, at every
+// level: a field added to the Go types without its description, described without existing, or changed from a number
+// to a string, fails here.
 func TestAPIDescriptionCatalogSchemaMatchesTheReply(t *testing.T) {
 	t.Parallel()
 	doc, raw := readAPIDoc(t)
@@ -228,11 +291,15 @@ func TestAPIDescriptionCatalogSchemaMatchesTheReply(t *testing.T) {
 		return o.Properties
 	}
 	same := func(typ reflect.Type, props map[string]json.RawMessage) {
-		keys := make([]string, 0, len(props))
-		for key := range props {
-			keys = append(keys, key)
+		described := map[string]string{}
+		for key, prop := range props {
+			var schema struct {
+				Type string `json:"type"`
+			}
+			require.NoError(t, json.Unmarshal(prop, &schema))
+			described[key] = schema.Type
 		}
-		require.ElementsMatch(t, jsonFields(typ), keys, typ.Name())
+		require.Equal(t, jsonFields(t, typ), described, typ.Name())
 	}
 	catalog := properties(doc.Components.Schemas["Catalog"])
 	same(reflect.TypeFor[enclave.SignedCatalog](), catalog)

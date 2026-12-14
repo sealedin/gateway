@@ -199,17 +199,21 @@ const (
 	maxKeyPages = 1000
 )
 
-// Keys reads every key the gateway holds through /key/list, a page at a time. The reply's own total_pages and
-// total_count are required and must agree with what was read: a gateway that stops sending them, or a key issued or
-// deleted during the read, is an error and the read is done again, never a silent half.
+// Keys reads every key the gateway holds through /key/list, a page at a time, oldest first: a key issued during the
+// read then lands on the last page and moves none of the others. The reply's total_pages and total_count are required,
+// as the pinned gateway sends them. A key met twice (the order was not kept) or a count that differs from what was
+// read is an error, and the read is done again, never a silent half. A key deleted during the read can still make one
+// later key be missed without a sign: nothing of ours deletes keys, and the next pass reaches it.
 func (g *Gateway) Keys(ctx context.Context) ([]KeyInfo, error) {
 	const path = "/key/list"
 	var keys []KeyInfo
+	seen := map[string]bool{}
 	for page := 1; ; page++ {
 		if page > maxKeyPages {
 			return nil, fmt.Errorf("usage: %s: more than %d pages", path, maxKeyPages)
 		}
-		query := url.Values{"return_full_object": {"true"}, "page": {strconv.Itoa(page)}, "size": {strconv.Itoa(keyPageSize)}}
+		query := url.Values{"return_full_object": {"true"}, "page": {strconv.Itoa(page)}, "size": {strconv.Itoa(keyPageSize)},
+			"sort_by": {"created_at"}, "sort_order": {"asc"}}
 		var reply struct {
 			Keys       []keyFields `json:"keys"`
 			TotalPages *int        `json:"total_pages"`
@@ -222,6 +226,10 @@ func (g *Gateway) Keys(ctx context.Context) ([]KeyInfo, error) {
 			return nil, fmt.Errorf("usage: %s: reply carries no total_pages or total_count", path)
 		}
 		for _, k := range reply.Keys {
+			if seen[k.Token] {
+				return nil, fmt.Errorf("usage: %s: a key came twice: the keys changed during the read", path)
+			}
+			seen[k.Token] = true
 			keys = append(keys, k.info())
 		}
 		if page < *reply.TotalPages {
