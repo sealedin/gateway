@@ -58,45 +58,61 @@ func lower(a, b int) int {
 	return a
 }
 
-// measuredList is what the price sheet must equal before the markup, rebuilt from the two list files: every Chutes
-// model, and every class at the highest price and the lowest limits among its members, each read from its own list.
+// measuredList is what the price sheet must equal before the markup, rebuilt from the two list files: every class at
+// the highest price and the lowest limits among its members, each read from its own list, and every other listed model
+// under its own id. A model both upstreams serve is a member of a class and so is never sold on its own.
 func measuredList(t *testing.T) listSheet {
 	t.Helper()
 	var chutes, nearai listSheet
 	decodeYAML(t, "chutes-prices.yaml", &chutes)
 	decodeYAML(t, "nearai-prices.yaml", &nearai)
 	require.Equal(t, gateway.NearAIListAsOf, nearai.AsOf)
+	require.Equal(t, gateway.ListAsOf, gateway.NearAIListAsOf, "the signed catalog dates one list: both are taken on one day")
 	require.Equal(t, gateway.NearAIListSource, nearai.Source)
-	used := map[string]bool{}
+	lists := map[string]map[string]listEntry{gateway.ProviderChutes: chutes.Models, gateway.ProviderNearAI: nearai.Models}
+	sold := listSheet{AsOf: chutes.AsOf, Source: chutes.Source, MarkupPercent: chutes.MarkupPercent, Models: map[string]listEntry{}}
+	members := map[gateway.Member]bool{}
 	for _, class := range gateway.Classes() {
-		require.NotContains(t, chutes.Models, class.ID)
 		var entry listEntry
 		for _, member := range class.Members {
-			list := chutes.Models
-			if member.Provider == gateway.ProviderNearAI {
-				list = nearai.Models
-				used[member.Model] = true
-			} else {
-				require.Equal(t, gateway.Provider, member.Provider)
-			}
-			listed, ok := list[member.Model]
-			require.True(t, ok, "%s is on no list", member.Model)
+			listed, ok := lists[member.Provider][member.Model]
+			require.True(t, ok, "%s is not on the %s list", member.Model, member.Provider)
+			require.False(t, members[member], "%s is a member twice", member.Model)
+			members[member] = true
 			entry = listEntry{Input: higher(t, entry.Input, listed.Input), Output: higher(t, entry.Output, listed.Output),
 				Max: lower(entry.Max, listed.Max), Context: lower(entry.Context, listed.Context)}
 		}
-		chutes.Models[class.ID] = entry
+		sold.Models[class.ID] = entry
 	}
-	require.Len(t, used, len(nearai.Models), "every NEAR AI model on the list is a member of a class")
-	return chutes
+	for provider, list := range lists {
+		for id, entry := range list {
+			if members[gateway.Member{Provider: provider, Model: id}] {
+				continue
+			}
+			require.NotContains(t, sold.Models, id, "one id on both lists, or a class named like a model")
+			sold.Models[id] = entry
+		}
+	}
+	return sold
 }
 
-// The cheaper member answers first: no later member of a class undercuts the first on input or on output.
+// cmp compares two decimal texts.
+func cmp(t *testing.T, a, b string) int {
+	t.Helper()
+	x, okA := new(big.Rat).SetString(a)
+	y, okB := new(big.Rat).SetString(b)
+	require.True(t, okA && okB, "not decimals: %q %q", a, b)
+	return x.Cmp(y)
+}
+
+// The cheaper member answers first. Output dominates a bill, so the lower output price decides, and the input price
+// only where the output prices are equal: no later member of a class undercuts the first by that rule.
 func TestClassMembersRunCheapestFirst(t *testing.T) {
 	t.Parallel()
 	var chutes, nearai listSheet
 	decodeYAML(t, "chutes-prices.yaml", &chutes)
 	decodeYAML(t, "nearai-prices.yaml", &nearai)
-	lists := map[string]listSheet{gateway.Provider: chutes, gateway.ProviderNearAI: nearai}
+	lists := map[string]listSheet{gateway.ProviderChutes: chutes, gateway.ProviderNearAI: nearai}
 	listedOf := func(member gateway.Member) listEntry {
 		entry, ok := lists[member.Provider].Models[member.Model]
 		require.True(t, ok, "%s is not on the %s list", member.Model, member.Provider)
@@ -107,10 +123,76 @@ func TestClassMembersRunCheapestFirst(t *testing.T) {
 		first := listedOf(class.Members[0])
 		for _, member := range class.Members[1:] {
 			next := listedOf(member)
-			require.Equal(t, next.Input, higher(t, first.Input, next.Input), "%s input", class.ID)
-			require.Equal(t, next.Output, higher(t, first.Output, next.Output), "%s output", class.ID)
+			if output := cmp(t, first.Output, next.Output); output != 0 {
+				require.Negative(t, output, "%s: %s has the lower output price", class.ID, member.Model)
+				continue
+			}
+			require.LessOrEqual(t, cmp(t, first.Input, next.Input), 0, "%s: %s has the lower input price", class.ID, member.Model)
 		}
 		require.Equal(t, class.Members, gateway.Routes()[class.ID])
+	}
+}
+
+// The catalog of the founder decision of 2026-12-14: what is sold, from whom, at what price, and what is gone.
+func TestCatalogIsTheDecidedOne(t *testing.T) {
+	t.Parallel()
+	type sold struct{ provider, input, output string }
+	want := map[string]sold{
+		"qwen3.8-27b":                                   {gateway.ProviderClass, "0.06", "1.35"},
+		"qwen3.8-27b-uncensored":                        {gateway.ProviderClass, "0.06", "1.5"},
+		"deepseek-v4.1-flash-uncensored":                {gateway.ProviderClass, "0.35", "1.4"},
+		"chutes/moonshotai/Kimi-K3-TEE":                 {gateway.ProviderChutes, "1.85", "9.5"},
+		"chutes/zai-org/GLM-5.2-TEE":                    {gateway.ProviderChutes, "1.25", "3.95"},
+		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {gateway.ProviderChutes, "0.165", "0.55"},
+		"chutes/coder3101/gemma-4-31B-it-heretic-TEE":   {gateway.ProviderChutes, "0.4", "1.2"},
+		"chutes/Qwen/Qwen4-35B-A3B-TEE":                 {gateway.ProviderChutes, "0.029", "0.175"},
+		"chutes/google/gemma-4-26B-A4B-it-TEE":          {gateway.ProviderChutes, "0.032", "0.117"},
+		"chutes/google/gemma-4-31B-turbo-TEE":           {gateway.ProviderChutes, "0.12", "0.37"},
+		"chutes/thinkingmachines/Inkling-2-Mini-TEE":    {gateway.ProviderChutes, "0.0241", "0.0965"},
+		"chutes/Amazon-FMR/Ergo-TEE":                    {gateway.ProviderChutes, "0.85", "2.65"},
+		"nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017":   {gateway.ProviderNearAI, "0.3", "1.2"},
+		"nearai/z-ai/glm-5.3-flash":                     {gateway.ProviderNearAI, "0.08", "0.5"},
+	}
+	got := map[string]sold{}
+	for _, m := range gateway.MeasuredCatalog().Models {
+		got[m.ID] = sold{m.Provider, m.InputUSDPerMTok, m.OutputUSDPerMTok}
+	}
+	require.Equal(t, want, got)
+	for _, gone := range []string{
+		"chutes/Qwen/Qwen3.5-397B-A17B-TEE", "chutes/deepseek-ai/DeepSeek-V4-Flash-0731-TEE",
+		"chutes/OpenUncensored/Inkling-2-Mini-Uncensored-TEE", "chutes/Qwen/Qwen3.8-27B-TEE",
+		"chutes/orcarouter/Qwen3.8-27B-Uncensored-TEE", "chutes/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+	} {
+		require.NotContains(t, gateway.CatalogModels(), gone)
+	}
+	chutes := func(model string) gateway.Member {
+		return gateway.Member{Provider: gateway.ProviderChutes, Model: model}
+	}
+	nearAI := func(model string) gateway.Member {
+		return gateway.Member{Provider: gateway.ProviderNearAI, Model: model}
+	}
+	require.Equal(t, []gateway.Class{
+		{ID: "qwen3.8-27b", Members: []gateway.Member{chutes("Qwen/Qwen3.8-27B-TEE"), nearAI("Qwen/Qwen3.8-27B")}},
+		{ID: "qwen3.8-27b-uncensored", Members: []gateway.Member{
+			nearAI("Qwen/Qwen3.8-27B-abliterated"), chutes("orcarouter/Qwen3.8-27B-Uncensored-TEE")}},
+		{ID: "deepseek-v4.1-flash-uncensored", Members: []gateway.Member{
+			nearAI("deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"),
+			chutes("dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE")}},
+	}, gateway.Classes())
+}
+
+// A model sold on its own is one member at its own upstream, NEAR AI included, and a member of a class has no route
+// of its own: it is sold only as the class.
+func TestRoutes(t *testing.T) {
+	t.Parallel()
+	routes := gateway.Routes()
+	require.Len(t, routes, len(gateway.CatalogModels()))
+	require.Equal(t, []gateway.Member{{Provider: gateway.ProviderNearAI, Model: "z-ai/glm-5.3-flash"}}, routes["z-ai/glm-5.3-flash"])
+	require.Equal(t, []gateway.Member{{Provider: gateway.ProviderChutes, Model: "zai-org/GLM-5.2-TEE"}}, routes["zai-org/GLM-5.2-TEE"])
+	for _, class := range gateway.Classes() {
+		for _, member := range class.Members {
+			require.NotContains(t, routes, member.Model)
+		}
 	}
 }
 
@@ -199,8 +281,10 @@ func TestMeasuredCatalogEqualsPriceSheet(t *testing.T) {
 		price, ok := prices[m.UpstreamID]
 		require.True(t, ok, "%s is not on the price sheet", m.UpstreamID)
 		in, out := price.USDPerMTok()
-		want := gateway.CatalogModel{ID: gateway.ServedModel(m.UpstreamID), InputUSDPerMTok: in,
-			OutputUSDPerMTok: out, Provider: gateway.Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID}
+		route := gateway.Routes()[m.UpstreamID]
+		require.NotEmpty(t, route, m.UpstreamID)
+		want := gateway.CatalogModel{ID: route[0].Provider + "/" + m.UpstreamID, InputUSDPerMTok: in,
+			OutputUSDPerMTok: out, Provider: route[0].Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID}
 		for _, class := range gateway.Classes() {
 			if class.ID != m.UpstreamID {
 				continue

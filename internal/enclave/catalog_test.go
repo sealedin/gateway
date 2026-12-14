@@ -30,9 +30,9 @@ func demoContent() gateway.Catalog {
 		Networks:      []string{"solana:test"},
 		Asset:         "MintAddress",
 		Models: []gateway.CatalogModel{
-			{ID: "chutes/org/a-TEE", InputUSDPerMTok: "1.3125", OutputUSDPerMTok: "4.1475", Provider: gateway.Provider,
+			{ID: "chutes/org/a-TEE", InputUSDPerMTok: "1.3125", OutputUSDPerMTok: "4.1475", Provider: gateway.ProviderChutes,
 				Tier: gateway.Tier, UpstreamID: "org/a-TEE"},
-			{ID: "chutes/org/b-TEE", InputUSDPerMTok: "0.04095", OutputUSDPerMTok: "1.3125", Provider: gateway.Provider,
+			{ID: "chutes/org/b-TEE", InputUSDPerMTok: "0.04095", OutputUSDPerMTok: "1.3125", Provider: gateway.ProviderChutes,
 				Tier: gateway.Tier, UpstreamID: "org/b-TEE"},
 		},
 	}

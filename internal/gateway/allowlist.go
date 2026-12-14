@@ -26,36 +26,33 @@ func AllowedAPIBases() map[string]struct{} {
 }
 
 // ConfidentialModels is the ids the egress serves: the Chutes ids, each confidential_compute on llm.chutes.ai/v1/models
-// on 2026-12-01, and the classes, whose every member is served from a TEE the egress verifies.
+// on 2026-12-14, the NEAR AI ids, and the classes. Every member is served from a TEE the egress verifies.
 func ConfidentialModels() map[string]struct{} {
 	models := make(map[string]struct{})
-	for model := range MaxOutputTokens() {
+	for model := range sold() {
 		models[model] = struct{}{}
 	}
 	return models
 }
 
-// Routes is each id the egress serves with the upstream members behind it, in the order they are tried.
+// Routes is each id the egress serves with the upstream members behind it, in the order they are tried: one member
+// for a model sold on its own, at Chutes or at NEAR AI.
 func Routes() map[string][]Member {
 	routes := make(map[string][]Member)
-	for id := range chutesMaxOutput() {
-		routes[id] = []Member{{Provider: Provider, Model: id}}
-	}
-	for _, c := range Classes() {
-		routes[c.ID] = c.Members
+	for id, o := range sold() {
+		routes[id] = o.members
 	}
 	return routes
 }
 
-// servedPrefix is the model_name prefix under which gateway/config.yaml serves each Chutes id.
-const servedPrefix = Provider + "/"
-
-// ServedModel is the model name gateway/config.yaml serves an egress id under: a class by its own id.
+// ServedModel is the model name gateway/config.yaml serves an egress id under: a class by its own id, a model sold on
+// its own as <provider>/<upstream id>.
 func ServedModel(id string) string {
-	if _, class := classByID(id); class {
+	members := sold()[id].members
+	if len(members) != 1 {
 		return id
 	}
-	return servedPrefix + id
+	return members[0].Provider + "/" + id
 }
 
 // CatalogModels is the served model names a virtual key is scoped to: the measured catalog, sorted, no wildcard.

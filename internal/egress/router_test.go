@@ -63,8 +63,9 @@ func classRouter(t *testing.T, cheap, backup upstream.Provider, deadline time.Du
 	t.Helper()
 	r, err := egress.NewRouter(map[string]upstream.Provider{"a": cheap, "b": backup},
 		map[string][]upstream.Member{
-			classID:  {{Provider: "a", Model: "cheap-id"}, {Provider: "b", Model: "backup-id"}},
-			"single": {{Provider: "a", Model: "cheap-id"}},
+			classID:        {{Provider: "a", Model: "cheap-id"}, {Provider: "b", Model: "backup-id"}},
+			"single":       {{Provider: "a", Model: "cheap-id"}},
+			"other-single": {{Provider: "b", Model: "backup-id"}},
 		}, deadline, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	return r
@@ -174,6 +175,17 @@ func TestRouterLeavesASingleMemberReplyAlone(t *testing.T) {
 	out, _, err := invoke(t, classRouter(t, cheap, &member{}, time.Minute), "single", true)
 	require.NoError(t, err)
 	require.Equal(t, cheapSSE, out)
+}
+
+// A model sold from the second upstream alone goes there and nowhere else, its reply as it came.
+func TestRouterServesASingleMemberOfAnyProvider(t *testing.T) {
+	cheap, backup := &member{reply: cheapSSE}, &member{reply: backupSSE}
+	out, call, err := invoke(t, classRouter(t, cheap, backup, time.Minute), "other-single", true)
+	require.NoError(t, err)
+	require.Equal(t, backupSSE, out)
+	require.Zero(t, cheap.calls)
+	require.Contains(t, backup.gotBody, `"model":"backup-id"`)
+	require.Equal(t, upstream.Call{Provider: "b", Model: "backup-id", Instance: "i-backup-id"}, call)
 }
 
 func TestRouterRenamesAPlainReply(t *testing.T) {

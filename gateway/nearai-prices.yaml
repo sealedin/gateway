@@ -1,11 +1,31 @@
-# NEAR AI list prices, USD per million tokens, as published on as_of: the second upstream behind the classes of
-# internal/gateway.Classes(). A class is priced at the highest list price among its members, input and output each,
-# times (100 + markup_percent of chutes-prices.yaml) over 100; the list test fails CI when the sheet drifts from that.
-# Not read at runtime. max_output_tokens and max_input_tokens are maxOutputLength and contextLength of the same list;
-# a model the list gives no output limit for carries none, and its class takes the limit of the members that have one.
-as_of: 2026-12-10
+# NEAR AI list prices, USD per million tokens, as published on as_of: the second upstream, behind the classes of
+# internal/gateway.Classes() and, for a model Chutes does not serve, on its own. A class is priced at the highest list
+# price among its members, input and output each, times (100 + markup_percent of chutes-prices.yaml) over 100; the list
+# test fails CI when the sheet drifts from that. Not read at runtime. max_output_tokens and max_input_tokens are
+# maxOutputLength and contextLength of the same list, with two exceptions below; a member the list gives no output
+# limit for carries none, and its class takes the limit of the members that have one.
+as_of: 2026-12-14
 source: https://cloud-api.near.ai/v1/model/list
 models:
+  # Sold on their own.
+  deepseek-ai/DeepSeek-V4.1-Flash-1017:
+    input_usd_per_mtok: 0.30
+    output_usd_per_mtok: 1.20
+    # Ours, not the list's: it publishes no output limit for this model, so the request is clamped conservatively.
+    max_output_tokens: 65536
+    max_input_tokens: 1048576
+  z-ai/glm-5.3-flash:
+    input_usd_per_mtok: 0.08
+    output_usd_per_mtok: 0.50
+    # Ours, not the list's: it names 1048576, the whole context, so the request is clamped conservatively.
+    max_output_tokens: 131072
+    max_input_tokens: 1048576
+  # Members of classes: sold only as their class, never under their own id.
+  Qwen/Qwen3.8-27B:
+    input_usd_per_mtok: 0.04
+    output_usd_per_mtok: 1.35
+    max_output_tokens: 65536
+    max_input_tokens: 262144
   Qwen/Qwen3.8-27B-abliterated:
     input_usd_per_mtok: 0.04
     output_usd_per_mtok: 1.35
