@@ -149,7 +149,7 @@ func TestSyncModelsAtStartRetriesUntilTheGatewayAnswers(t *testing.T) {
 	}()
 	time.Sleep(20 * time.Millisecond)
 	require.Equal(t, []string{"old"}, fake.Key(issued.Key).Models)
-	fake.SetFail("/key/list")
+	fake.SetFail("/key/list", false)
 	<-done
 	require.ElementsMatch(t, gateway.CatalogModels(), fake.Key(issued.Key).Models)
 }
