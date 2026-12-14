@@ -12,8 +12,8 @@ import (
 // gateway/chutes-prices.yaml mirrors these; the sheet is list × (100 + MarkupPercent) / 100, exact, per the list test.
 // MarkupPercent is the one markup parameter: listPrices() carries the upstream list, CanonicalModelPrices() applies it.
 const (
-	ListSource    = "https://chutes.ai/app"
-	ListAsOf      = "2026-12-01"
+	ListSource    = "https://llm.chutes.ai/v1/models"
+	ListAsOf      = "2026-12-14"
 	MarkupPercent = 0
 	percent       = 100
 )
@@ -21,37 +21,39 @@ const (
 const (
 	maxOutputGLM         = 65535
 	maxOutputKimi        = 65535
-	maxOutputDeepSeek    = 131072
 	maxOutputQwen        = 65536
 	maxOutputGLMFlash    = 131072
 	maxOutputDeepSeekV41 = 393216
 	maxOutputInkling     = 65536
 	maxOutputGemma       = 65536
+	maxOutputErgo        = 131072
 )
 
-// MaxOutputTokens is the output limit of each id the egress serves: a Chutes model's own, a class's lowest among its
+// MaxOutputTokens is the output limit of each id the egress serves: a model's own, a class's lowest among its
 // members. LiteLLM reserves against it, and the egress clamps every request to it, so a larger max_tokens cannot overrun.
 func MaxOutputTokens() map[string]int {
-	limits := chutesMaxOutput()
-	for _, c := range Classes() {
-		limits[c.ID] = c.maxOutput()
+	limits := make(map[string]int)
+	for id, o := range sold() {
+		limits[id] = o.maxOutput
 	}
 	return limits
 }
 
-// chutesMaxOutput is each Chutes model's max_output_length in the catalog gateway/chutes-prices.yaml names with its date.
+// chutesMaxOutput is each Chutes model's max_output_length on the list gateway/chutes-prices.yaml names with its date.
 func chutesMaxOutput() map[string]int {
 	return map[string]int{
-		"zai-org/GLM-5.2-TEE":                          maxOutputGLM,
-		"moonshotai/Kimi-K3-TEE":                       maxOutputKimi,
-		"deepseek-ai/DeepSeek-V4-Flash-0731-TEE":       maxOutputDeepSeek,
-		"Qwen/Qwen3.5-397B-A17B-TEE":                   maxOutputQwen,
-		"Qwen/Qwen3.8-27B-TEE":                         maxOutputQwen,
-		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE":       maxOutputGLMFlash,
-		chutesDeepSeekUncensored:                       maxOutputDeepSeekV41,
-		chutesQwenUncensored:                           maxOutputQwen,
-		"OpenUncensored/Inkling-2-Mini-Uncensored-TEE": maxOutputInkling,
-		"coder3101/gemma-4-31B-it-heretic-TEE":         maxOutputGemma,
+		"zai-org/GLM-5.2-TEE":                    maxOutputGLM,
+		"moonshotai/Kimi-K3-TEE":                 maxOutputKimi,
+		chutesQwen:                               maxOutputQwen,
+		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE": maxOutputGLMFlash,
+		chutesDeepSeekUncensored:                 maxOutputDeepSeekV41,
+		chutesQwenUncensored:                     maxOutputQwen,
+		"coder3101/gemma-4-31B-it-heretic-TEE":   maxOutputGemma,
+		"Qwen/Qwen4-35B-A3B-TEE":                 maxOutputQwen,
+		"google/gemma-4-26B-A4B-it-TEE":          maxOutputGemma,
+		"google/gemma-4-31B-turbo-TEE":           maxOutputGemma,
+		"thinkingmachines/Inkling-2-Mini-TEE":    maxOutputInkling,
+		"Amazon-FMR/Ergo-TEE":                    maxOutputErgo,
 	}
 }
 
@@ -103,31 +105,29 @@ func microUSDPerMTok(costPerToken string) (uint64, error) {
 //nolint:mnd // price sheet: the literals are the data
 func listPrices() map[string]Price {
 	return map[string]Price{
-		"zai-org/GLM-5.2-TEE":                          {InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
-		"moonshotai/Kimi-K3-TEE":                       {InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
-		"deepseek-ai/DeepSeek-V4-Flash-0731-TEE":       {InputMicroUSDPerMTok: 440_000, OutputMicroUSDPerMTok: 1_320_000},
-		"Qwen/Qwen3.5-397B-A17B-TEE":                   {InputMicroUSDPerMTok: 450_000, OutputMicroUSDPerMTok: 3_000_000},
-		"Qwen/Qwen3.8-27B-TEE":                         {InputMicroUSDPerMTok: 39_000, OutputMicroUSDPerMTok: 1_250_000},
-		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE":       {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 450_000},
-		chutesDeepSeekUncensored:                       {InputMicroUSDPerMTok: 250_000, OutputMicroUSDPerMTok: 1_070_000},
-		chutesQwenUncensored:                           {InputMicroUSDPerMTok: 39_000, OutputMicroUSDPerMTok: 1_250_000},
-		"OpenUncensored/Inkling-2-Mini-Uncensored-TEE": {InputMicroUSDPerMTok: 100_000, OutputMicroUSDPerMTok: 400_000},
-		"coder3101/gemma-4-31B-it-heretic-TEE":         {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
+		"zai-org/GLM-5.2-TEE":                    {InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
+		"moonshotai/Kimi-K3-TEE":                 {InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
+		chutesQwen:                               {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_250_000},
+		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
+		chutesDeepSeekUncensored:                 {InputMicroUSDPerMTok: 350_000, OutputMicroUSDPerMTok: 1_400_000},
+		chutesQwenUncensored:                     {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_500_000},
+		"coder3101/gemma-4-31B-it-heretic-TEE":   {InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
+		"Qwen/Qwen4-35B-A3B-TEE":                 {InputMicroUSDPerMTok: 29_000, OutputMicroUSDPerMTok: 175_000},
+		"google/gemma-4-26B-A4B-it-TEE":          {InputMicroUSDPerMTok: 32_000, OutputMicroUSDPerMTok: 117_000},
+		"google/gemma-4-31B-turbo-TEE":           {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
+		"thinkingmachines/Inkling-2-Mini-TEE":    {InputMicroUSDPerMTok: 24_100, OutputMicroUSDPerMTok: 96_500},
+		"Amazon-FMR/Ergo-TEE":                    {InputMicroUSDPerMTok: 850_000, OutputMicroUSDPerMTok: 2_650_000},
 	}
 }
 
-// CanonicalModelPrices is the price sheet gateway/config.yaml must mirror: listPrices() and each class's highest member
-// price, plus MarkupPercent. The list test recomputes it with exact arithmetic from the list files, so a markup a list
-// does not divide by whole micro-USD fails there, not here.
+// CanonicalModelPrices is the price sheet gateway/config.yaml must mirror: the list price of every model sold on its
+// own and each class's highest member price, plus MarkupPercent. The list test recomputes it with exact arithmetic
+// from the list files, so a markup a list does not divide by whole micro-USD fails there, not here.
 func CanonicalModelPrices() map[string]Price {
-	list := listPrices()
-	for _, c := range Classes() {
-		list[c.ID] = c.listPrice()
-	}
-	prices := make(map[string]Price, len(list))
-	for model, price := range list {
-		prices[model] = Price{InputMicroUSDPerMTok: markedUp(price.InputMicroUSDPerMTok),
-			OutputMicroUSDPerMTok: markedUp(price.OutputMicroUSDPerMTok)}
+	prices := make(map[string]Price)
+	for id, o := range sold() {
+		prices[id] = Price{InputMicroUSDPerMTok: markedUp(o.InputMicroUSDPerMTok),
+			OutputMicroUSDPerMTok: markedUp(o.OutputMicroUSDPerMTok)}
 	}
 	return prices
 }

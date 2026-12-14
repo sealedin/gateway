@@ -12,32 +12,40 @@ const (
 	ProviderClass  = "class"
 )
 
-// Class is close models from different upstreams sold under one id: the members differ in weights, the reply names
-// the one that answered, and each member that is in the catalog stays there under its own id.
+// Class is close models from different upstreams sold under one id: the members differ in weights and the reply names
+// the one that answered. A member is sold only as its class, never also under its own id.
 type Class struct {
 	ID      string
 	Members []Member // in the order they are tried: the cheaper list price first
 }
 
-// Classes is the measured classes. Founder decision of 2026-12-11: the cheaper member answers first, the other takes
-// over on failure, and the class is priced at the highest list price among its members.
+// Classes is the measured classes. Founder decisions of 2026-12-11 and 2026-12-14: a model both upstreams serve in a
+// TEE is sold only as a class, the cheaper member answers first, the other takes over on failure, and the class is
+// priced at the highest list price among its members. Cheaper means the lower output price, which dominates a bill;
+// the input price decides only between equal output prices (the order test holds the lists to it).
 func Classes() []Class {
 	return []Class{
+		{ID: "qwen3.8-27b", Members: []Member{
+			{Provider: Provider, Model: chutesQwen},
+			{Provider: ProviderNearAI, Model: nearAIQwen},
+		}},
 		{ID: "qwen3.8-27b-uncensored", Members: []Member{
-			{Provider: Provider, Model: chutesQwenUncensored},
 			{Provider: ProviderNearAI, Model: nearAIQwenAbliterated},
+			{Provider: Provider, Model: chutesQwenUncensored},
 		}},
 		{ID: "deepseek-v4.1-flash-uncensored", Members: []Member{
-			{Provider: Provider, Model: chutesDeepSeekUncensored},
 			{Provider: ProviderNearAI, Model: nearAIDeepSeekAbliterated},
+			{Provider: Provider, Model: chutesDeepSeekUncensored},
 		}},
 	}
 }
 
-// The members of the classes: Chutes, then NEAR AI.
+// The members of the classes.
 const (
+	chutesQwen                = "Qwen/Qwen3.8-27B-TEE"
 	chutesQwenUncensored      = "orcarouter/Qwen3.8-27B-Uncensored-TEE"
 	chutesDeepSeekUncensored  = "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+	nearAIQwen                = "Qwen/Qwen3.8-27B"
 	nearAIQwenAbliterated     = "Qwen/Qwen3.8-27B-abliterated"
 	nearAIDeepSeekAbliterated = "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
 )
@@ -45,20 +53,74 @@ const (
 // NearAIListSource and NearAIListAsOf date the NEAR AI list of gateway/nearai-prices.yaml.
 const (
 	NearAIListSource = "https://cloud-api.near.ai/v1/model/list"
-	NearAIListAsOf   = "2026-12-10"
+	NearAIListAsOf   = "2026-12-14"
+)
+
+// Output limits of the NEAR AI models sold on their own, both set by us below what the list allows: it names none for
+// DeepSeek V4.1 Flash, and for GLM 5.3 Flash it names the whole context.
+const (
+	maxOutputNearAIDeepSeek = 65_536
+	maxOutputNearAIGLMFlash = 131_072
 )
 
 // nearAIList is the NEAR AI list in micro-USD per million tokens with each model's output limit, zero where the list
-// names none: the models of gateway/nearai-prices.yaml.
+// names none and the model is only a member of a class: the models of gateway/nearai-prices.yaml.
 //
 //nolint:mnd // price sheet: the literals are the data
 func nearAIList() map[string]listed {
 	return map[string]listed{
+		nearAIQwen: {
+			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: maxOutputQwen},
 		nearAIQwenAbliterated: {
-			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: 65_536},
+			Price: Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 1_350_000}, maxOutput: maxOutputQwen},
 		nearAIDeepSeekAbliterated: {
 			Price: Price{InputMicroUSDPerMTok: 300_000, OutputMicroUSDPerMTok: 1_200_000}},
+		"deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+			Price: Price{InputMicroUSDPerMTok: 300_000, OutputMicroUSDPerMTok: 1_200_000}, maxOutput: maxOutputNearAIDeepSeek},
+		"z-ai/glm-5.3-flash": {
+			Price: Price{InputMicroUSDPerMTok: 80_000, OutputMicroUSDPerMTok: 500_000}, maxOutput: maxOutputNearAIGLMFlash},
 	}
+}
+
+// chutesList is the Chutes list with each model's output limit.
+func chutesList() map[string]listed {
+	list := make(map[string]listed)
+	for model, price := range listPrices() {
+		list[model] = listed{Price: price, maxOutput: chutesMaxOutput()[model]}
+	}
+	return list
+}
+
+// lists is the list of each upstream, by provider.
+func lists() map[string]map[string]listed {
+	return map[string]map[string]listed{Provider: chutesList(), ProviderNearAI: nearAIList()}
+}
+
+// sold is what each served id costs before the markup and may produce, with the members behind it: every class, and
+// every listed model that is not a member of one, under its upstream id.
+func sold() map[string]offer {
+	offers := make(map[string]offer)
+	member := make(map[Member]bool)
+	for _, c := range Classes() {
+		offers[c.ID] = offer{Price: c.listPrice(), maxOutput: c.maxOutput(), members: c.Members}
+		for _, m := range c.Members {
+			member[m] = true
+		}
+	}
+	for provider, list := range lists() {
+		for model, l := range list {
+			if m := (Member{Provider: provider, Model: model}); !member[m] {
+				offers[model] = offer{listed: l, members: []Member{m}}
+			}
+		}
+	}
+	return offers
+}
+
+type offer struct {
+	listed
+
+	members []Member
 }
 
 type listed struct {
@@ -69,10 +131,7 @@ type listed struct {
 
 // memberListed is a member's list entry on its own upstream's list.
 func memberListed(m Member) listed {
-	if m.Provider == ProviderNearAI {
-		return nearAIList()[m.Model]
-	}
-	return listed{Price: listPrices()[m.Model], maxOutput: chutesMaxOutput()[m.Model]}
+	return lists()[m.Provider][m.Model]
 }
 
 // listPrice is the highest list price among the members, input and output each.
@@ -95,13 +154,4 @@ func (c Class) maxOutput() int {
 		}
 	}
 	return limit
-}
-
-func classByID(id string) (Class, bool) {
-	for _, c := range Classes() {
-		if c.ID == id {
-			return c, true
-		}
-	}
-	return Class{}, false
 }

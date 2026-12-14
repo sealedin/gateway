@@ -5,7 +5,7 @@
 model_list:
   - model_name: "sealedin/mock-demo"
     litellm_params:
-      model: "hosted_vllm/Qwen/Qwen3.8-27B-TEE"
+      model: "hosted_vllm/zai-org/GLM-5.2-TEE"
       api_key: "sk-never-sent"
       api_base: http://egress:8474/v1
       mock_response: "Hello from the SealedIn mock model."

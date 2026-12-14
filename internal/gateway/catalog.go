@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// Provider and Tier name what a catalog model is unless it says otherwise: a Chutes GPU TEE instance behind the
-// attested egress. Every member of a class is a GPU TEE too.
+// Provider and Tier name the first upstream and what every catalog model is: a GPU TEE instance behind the attested
+// egress, at Chutes, at NEAR AI or, for a class, at either.
 const (
 	Provider = "chutes"
 	Tier     = "gpu-tee"
@@ -49,13 +49,13 @@ func MeasuredCatalog() Catalog { return CatalogFor(MeasuredTerms()) }
 func CatalogFor(terms Terms) Catalog {
 	prices := CanonicalModelPrices()
 	models := make([]CatalogModel, 0, len(prices))
-	for upstream, price := range prices {
-		in, out := price.USDPerMTok()
+	for upstream, o := range sold() {
+		in, out := prices[upstream].USDPerMTok()
 		model := CatalogModel{ID: ServedModel(upstream), InputUSDPerMTok: in, OutputUSDPerMTok: out,
-			Provider: Provider, Tier: Tier, UpstreamID: upstream}
-		if class, ok := classByID(upstream); ok {
+			Provider: o.members[0].Provider, Tier: Tier, UpstreamID: upstream}
+		if len(o.members) > 1 {
 			model.Provider = ProviderClass
-			for _, m := range class.Members {
+			for _, m := range o.members {
 				model.Members = append(model.Members, CatalogMember{Provider: m.Provider, UpstreamID: m.Model})
 			}
 		}
