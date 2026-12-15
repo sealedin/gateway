@@ -256,14 +256,14 @@ curl -sf --max-time 15 "$bootstrap/v1/catalog" > "$tmp/catalog.json" || { echo "
 if [ "$(jq -r .pubkey "$tmp/catalog.json")" != "$pubkey" ]; then
   echo "FAIL: /v1/catalog pubkey differs from /v1/quote" >&2; exit 1
 fi
-{ printf 'sealedin-catalog-v2'; printf '\0'; jq -cjS 'del(.signature)' "$tmp/catalog.json"; } > "$tmp/catalog.msg"
+{ printf 'sealedin-catalog-v3'; printf '\0'; jq -cjS 'del(.signature)' "$tmp/catalog.json"; } > "$tmp/catalog.msg"
 jq -r .signature "$tmp/catalog.json" | xxd -r -p > "$tmp/catalog.sig"
 if ! "$ossl" pkeyutl -verify -pubin -inkey "$tmp/pub.der" -keyform DER -rawin \
      -in "$tmp/catalog.msg" -sigfile "$tmp/catalog.sig" >/dev/null 2>&1; then
   echo "FAIL: catalog signature INVALID" >&2
   exit 1
 fi
-echo "OK: catalog signature verifies: $(jq -r '"\(.models | length) models, \(.markup_percent)% over the list of \(.list_as_of)"' \
+echo "OK: catalog signature verifies: $(jq -r '"\(.models | length) models, \(.markup_percent)% over the lists of \([.list_sources[] | "\(.provider) \(.as_of)"] | join(", "))"' \
   "$tmp/catalog.json" | clean)"
 jq -r '.models[] | "  \(.id): \(.input_usd_per_mtok) / \(.output_usd_per_mtok) USD per 1M tokens"' "$tmp/catalog.json" | clean
 # Purchases pay these signed terms; a client compares the 402 challenge with them (docs/x402.md).

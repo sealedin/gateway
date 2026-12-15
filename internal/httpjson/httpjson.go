@@ -46,3 +46,16 @@ func DecodeStatus(err error) int {
 	}
 	return http.StatusBadRequest
 }
+
+// SiteOnly lets the pages of one origin read the reply of next and keeps it out of every cache: the three headers
+// (allowed origin, Vary, no-store) every route a browser of the site calls outside the edge needs. What else a route
+// allows (methods, request headers) is its own.
+func SiteOnly(origin string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		header := w.Header()
+		header.Set("Access-Control-Allow-Origin", origin)
+		header.Set("Vary", "Origin")
+		header.Set("Cache-Control", "no-store")
+		next(w, r)
+	}
+}

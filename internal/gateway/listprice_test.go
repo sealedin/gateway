@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -67,7 +69,6 @@ func measuredList(t *testing.T) listSheet {
 	decodeYAML(t, "chutes-prices.yaml", &chutes)
 	decodeYAML(t, "nearai-prices.yaml", &nearai)
 	require.Equal(t, gateway.NearAIListAsOf, nearai.AsOf)
-	require.Equal(t, gateway.ListAsOf, gateway.NearAIListAsOf, "the signed catalog dates one list: both are taken on one day")
 	require.Equal(t, gateway.NearAIListSource, nearai.Source)
 	lists := map[string]map[string]listEntry{gateway.ProviderChutes: chutes.Models, gateway.ProviderNearAI: nearai.Models}
 	sold := listSheet{AsOf: chutes.AsOf, Source: chutes.Source, MarkupPercent: chutes.MarkupPercent, Models: map[string]listEntry{}}
@@ -227,8 +228,8 @@ func markedUp(t *testing.T, listUSD string, markup uint64) uint64 {
 func TestPriceSheetIsListPlusMarkup(t *testing.T) {
 	t.Parallel()
 	list := measuredList(t)
-	require.Equal(t, gateway.ListAsOf, list.AsOf)
-	require.Equal(t, gateway.ListSource, list.Source)
+	require.Equal(t, gateway.ChutesListAsOf, list.AsOf)
+	require.Equal(t, gateway.ChutesListSource, list.Source)
 	require.Equal(t, uint64(gateway.MarkupPercent), list.MarkupPercent)
 
 	prices := gateway.CanonicalModelPrices()
@@ -270,8 +271,6 @@ func TestPriceUSDPerMTok(t *testing.T) {
 func TestMeasuredCatalogEqualsPriceSheet(t *testing.T) {
 	t.Parallel()
 	catalog := gateway.MeasuredCatalog()
-	require.Equal(t, gateway.ListAsOf, catalog.ListAsOf)
-	require.Equal(t, gateway.ListSource, catalog.ListSource)
 	require.Equal(t, uint(gateway.MarkupPercent), catalog.MarkupPercent)
 
 	prices := gateway.CanonicalModelPrices()
@@ -283,8 +282,10 @@ func TestMeasuredCatalogEqualsPriceSheet(t *testing.T) {
 		in, out := price.USDPerMTok()
 		route := gateway.Routes()[m.UpstreamID]
 		require.NotEmpty(t, route, m.UpstreamID)
+		// The name, kind and limits are held by TestCatalogDescribesEveryModel.
 		want := gateway.CatalogModel{ID: route[0].Provider + "/" + m.UpstreamID, InputUSDPerMTok: in,
-			OutputUSDPerMTok: out, Provider: route[0].Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID}
+			OutputUSDPerMTok: out, Provider: route[0].Provider, Tier: gateway.Tier, UpstreamID: m.UpstreamID,
+			Name: m.Name, Uncensored: m.Uncensored, MaxInputTokens: m.MaxInputTokens, MaxOutputTokens: m.MaxOutputTokens}
 		for _, class := range gateway.Classes() {
 			if class.ID != m.UpstreamID {
 				continue
@@ -305,9 +306,12 @@ func TestMeasuredCatalogEqualsPriceSheet(t *testing.T) {
 func TestMeasuredCatalogIsPrintableASCII(t *testing.T) {
 	t.Parallel()
 	catalog := gateway.MeasuredCatalog()
-	strs := []string{catalog.ListAsOf, catalog.ListSource}
+	strs := []string{catalog.Limits.MinPurchaseUSD}
+	for _, l := range catalog.ListSources {
+		strs = append(strs, l.Provider, l.URL, l.AsOf)
+	}
 	for _, m := range catalog.Models {
-		strs = append(strs, m.ID, m.InputUSDPerMTok, m.OutputUSDPerMTok, m.Provider, m.Tier, m.UpstreamID)
+		strs = append(strs, m.ID, m.Name, m.InputUSDPerMTok, m.OutputUSDPerMTok, m.Provider, m.Tier, m.UpstreamID)
 		for _, member := range m.Members {
 			strs = append(strs, member.Provider, member.UpstreamID)
 		}
@@ -338,6 +342,10 @@ func TestMaxOutputTokensAgree(t *testing.T) {
 	decodeYAML(t, "config.yaml", &config)
 	limits := gateway.MaxOutputTokens()
 	require.Len(t, limits, len(gateway.ConfidentialModels()), "every served model has a limit")
+	contexts := map[string]int{}
+	for _, m := range gateway.MeasuredCatalog().Models {
+		contexts[m.UpstreamID] = m.MaxInputTokens
+	}
 	require.Len(t, config.ModelList, len(limits))
 	for _, entry := range config.ModelList {
 		upstream := strings.TrimPrefix(entry.Params.Model, "hosted_vllm/")
@@ -346,6 +354,7 @@ func TestMaxOutputTokensAgree(t *testing.T) {
 		require.Equal(t, limits[upstream], list.Models[upstream].Max, upstream)
 		require.Positive(t, entry.Info.MaxInputTokens, upstream)
 		require.Equal(t, list.Models[upstream].Context, entry.Info.MaxInputTokens, upstream)
+		require.Equal(t, contexts[upstream], entry.Info.MaxInputTokens, "the catalog publishes the context: %s", upstream)
 		require.Contains(t, gateway.ConfidentialModels(), upstream)
 	}
 }
@@ -387,4 +396,128 @@ func TestGuardArithmeticUsesTheMeasuredConfig(t *testing.T) {
 		return
 	}
 	t.Fatal("Kimi-K3 is gone from the config")
+}
+
+// The catalog is where a page reads a model's name and kind, so every sold id carries them: these are the names.
+func TestCatalogDescribesEveryModel(t *testing.T) {
+	t.Parallel()
+	catalog := gateway.MeasuredCatalog()
+	names := map[string]string{}
+	uncensored := []string{}
+	for _, m := range catalog.Models {
+		names[m.ID] = m.Name
+		if m.Uncensored {
+			uncensored = append(uncensored, m.ID)
+		}
+	}
+	require.Equal(t, map[string]string{
+		"qwen3.8-27b":                                   "Qwen3.8-27B",
+		"qwen3.8-27b-uncensored":                        "Qwen3.8-27B Uncensored",
+		"deepseek-v4.1-flash-uncensored":                "DeepSeek-V4.1-Flash Uncensored",
+		"chutes/moonshotai/Kimi-K3-TEE":                 "Kimi-K3",
+		"chutes/zai-org/GLM-5.2-TEE":                    "GLM-5.2",
+		"chutes/Amazon-FMR/Ergo-TEE":                    "Ergo",
+		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE": "GLM-5.3-Flash Uncensored",
+		"chutes/coder3101/gemma-4-31B-it-heretic-TEE":   "Gemma-4-31B Heretic",
+		"chutes/Qwen/Qwen4-35B-A3B-TEE":                 "Qwen4-35B",
+		"chutes/google/gemma-4-26B-A4B-it-TEE":          "Gemma-4-26B",
+		"chutes/google/gemma-4-31B-turbo-TEE":           "Gemma-4-31B Turbo",
+		"chutes/thinkingmachines/Inkling-2-Mini-TEE":    "Inkling-2-Mini",
+		"nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017":   "DeepSeek-V4.1-Flash",
+		"nearai/z-ai/glm-5.3-flash":                     "GLM-5.3-Flash",
+	}, names)
+	require.Equal(t, []string{"chutes/coder3101/gemma-4-31B-it-heretic-TEE", "chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
+		"deepseek-v4.1-flash-uncensored", "qwen3.8-27b-uncensored"}, uncensored)
+	require.ElementsMatch(t, gateway.CatalogModels(), gateway.DetailIDs(), "no name for an id that is not sold")
+}
+
+// A retired id is one a key may still carry: never one that is sold.
+func TestRetiredModelsAreNotSold(t *testing.T) {
+	t.Parallel()
+	for _, id := range gateway.RetiredModels() {
+		require.NotContains(t, gateway.CatalogModels(), id)
+	}
+}
+
+// Each upstream's list is named with its own date.
+func TestCatalogNamesEveryList(t *testing.T) {
+	t.Parallel()
+	catalog := gateway.MeasuredCatalog()
+	require.Equal(t, []gateway.PriceList{
+		{Provider: gateway.ProviderChutes, URL: gateway.ChutesListSource, AsOf: gateway.ChutesListAsOf},
+		{Provider: gateway.ProviderNearAI, URL: gateway.NearAIListSource, AsOf: gateway.NearAIListAsOf},
+	}, catalog.ListSources)
+	providers := map[string]bool{}
+	for _, m := range catalog.Models {
+		for _, member := range m.Members {
+			providers[member.Provider] = true
+		}
+		if len(m.Members) == 0 {
+			providers[m.Provider] = true
+		}
+	}
+	for _, l := range catalog.ListSources {
+		require.True(t, providers[l.Provider], l.Provider)
+	}
+	require.Len(t, catalog.ListSources, len(providers), "every upstream that serves a model names its list")
+}
+
+// The published limits are the enforced ones. Two of them are enforced by measured files Go does not import, the edge
+// table and the egress policies, so those files are read here.
+func TestCatalogLimitsAreTheEnforcedOnes(t *testing.T) {
+	t.Parallel()
+	got := gateway.MeasuredCatalog().Limits
+	require.Equal(t, gateway.Limits{MinPurchaseUSD: "5", DefaultRequestsPerMinute: 60, ParallelRequests: 10,
+		RequestBodyBytes: 32 << 20, CallTimeoutSeconds: 600, KeyRecoverWindowSeconds: 120, UpstreamReattestSeconds: 900}, got)
+
+	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
+	require.NoError(t, err)
+	size := regexp.MustCompile(`max_size (\d+)MiB`).FindAllStringSubmatch(string(caddyfile), -1)
+	require.Len(t, size, 1, "one body limit at the edge")
+	mib, err := strconv.Atoi(size[0][1])
+	require.NoError(t, err)
+	require.Equal(t, got.RequestBodyBytes, mib<<20)
+
+	for _, name := range []string{"policy.yaml", "nearai-policy.yaml"} {
+		var policy struct {
+			ReattestInterval time.Duration `yaml:"reattest_interval"`
+		}
+		raw, readErr := os.ReadFile(filepath.Join("..", "..", "egress", name))
+		require.NoError(t, readErr)
+		require.NoError(t, yaml.Unmarshal(raw, &policy))
+		require.Equal(t, time.Duration(got.UpstreamReattestSeconds)*time.Second, policy.ReattestInterval, name)
+	}
+}
+
+// everSold is every id this gateway has sold, in any release. A model that leaves the catalog stays here and must be
+// added to RetiredModels, or the keys that still carry it are skipped by the scope pass for good: removing a model
+// fails this test until both lists are edited.
+func everSold() []string {
+	return []string{
+		"qwen3.8-27b",
+		"qwen3.8-27b-uncensored",
+		"deepseek-v4.1-flash-uncensored",
+		"chutes/moonshotai/Kimi-K3-TEE",
+		"chutes/zai-org/GLM-5.2-TEE",
+		"chutes/Amazon-FMR/Ergo-TEE",
+		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
+		"chutes/coder3101/gemma-4-31B-it-heretic-TEE",
+		"chutes/Qwen/Qwen4-35B-A3B-TEE",
+		"chutes/google/gemma-4-26B-A4B-it-TEE",
+		"chutes/google/gemma-4-31B-turbo-TEE",
+		"chutes/thinkingmachines/Inkling-2-Mini-TEE",
+		"nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+		"nearai/z-ai/glm-5.3-flash",
+		"chutes/Qwen/Qwen3.5-397B-A17B-TEE",
+		"chutes/deepseek-ai/DeepSeek-V4-Flash-0731-TEE",
+		"chutes/OpenUncensored/Inkling-2-Mini-Uncensored-TEE",
+		"chutes/Qwen/Qwen3.8-27B-TEE",
+		"chutes/orcarouter/Qwen3.8-27B-Uncensored-TEE",
+		"chutes/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+	}
+}
+
+func TestSoldAndRetiredAreEveryIDEverSold(t *testing.T) {
+	t.Parallel()
+	require.ElementsMatch(t, everSold(), slices.Concat(gateway.CatalogModels(), gateway.RetiredModels()))
 }

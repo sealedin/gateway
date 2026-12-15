@@ -7,7 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
+
+	"github.com/sealedin/gateway/internal/limits"
 )
 
 const (
@@ -16,8 +17,9 @@ const (
 	activityPageSize = 50
 	// maxActivityPages bounds one read: a period that needs more is refused, not half-read.
 	maxActivityPages = 2000
-	// activityBudget bounds the time of one read, however many pages it takes.
-	activityBudget = 30 * time.Second
+	// activityBudget bounds the time of one read, however many pages it takes; a period too long for it fails with
+	// an answer instead of a torn reply.
+	activityBudget = limits.OperatorReply
 )
 
 // Activity is the additive figures of some requests.

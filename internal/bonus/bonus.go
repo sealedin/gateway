@@ -18,12 +18,14 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/sealedin/gateway/internal/httpjson"
 	"github.com/sealedin/gateway/internal/operator"
 )
 
 const (
 	startRoute    = "/x/start"
 	callbackRoute = "/x/callback"
+	termsRoute    = "/x/terms"
 	resultPath    = "/bonus" // the site page that reads the outcome from the fragment
 
 	cookieName = "bonus_oauth"
@@ -32,6 +34,10 @@ const (
 	aliasPrefix    = operator.BonusAliasPrefix
 	aliasDomain    = "sealedin-bonus-x-v1"
 	aliasHashChars = 32 // 128 bits of the digest
+
+	day = 24 * time.Hour
+	// keysLeftStep is how coarsely the terms count the bonuses that remain.
+	keysLeftStep = 10
 
 	// Each claim that reaches X costs two paid reads, so anyone holding fresh codes could spend our credits.
 	claimsPerSecond = 1
@@ -72,6 +78,28 @@ func New(cfg Config, x *X, keys *operator.Client, ledger *Ledger, logger *slog.L
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+startRoute, s.start)
 	mux.HandleFunc("GET "+callbackRoute, s.callback)
+	mux.HandleFunc("GET "+termsRoute, httpjson.SiteOnly(s.cfg.SiteURL, s.terms))
+}
+
+// Terms is the promotion as the service enforces it, for the site to show: each value is the one a claim is held to.
+type Terms struct {
+	Account           string  `json:"account"`
+	BudgetUSD         float64 `json:"budget_usd"`
+	RPMLimit          int     `json:"rpm_limit"`
+	MaxKeys           int     `json:"max_keys"`
+	KeysLeft          int     `json:"keys_left"` // rounded down to keysLeftStep
+	Open              bool    `json:"open"`      // at least one bonus remains
+	MinAccountAgeDays int     `json:"min_account_age_days"`
+	MinFollowers      int     `json:"min_followers"`
+}
+
+// terms tells the site's pages the promotion. It names no visitor and no key, only the limits and roughly how many
+// bonuses remain: rounded down to keysLeftStep, so the reply does not tick with each claim and date it.
+func (s *Service) terms(w http.ResponseWriter, _ *http.Request) {
+	left := max(0, s.cfg.MaxKeys-s.ledger.Count())
+	httpjson.Write(w, http.StatusOK, Terms{Account: s.cfg.Account, BudgetUSD: s.cfg.BudgetUSD, RPMLimit: s.cfg.RPMLimit,
+		MaxKeys: s.cfg.MaxKeys, KeysLeft: left - left%keysLeftStep, Open: left > 0,
+		MinAccountAgeDays: int(s.cfg.MinAccountAge / day), MinFollowers: s.cfg.MinFollowers})
 }
 
 func (s *Service) redirectURI() string { return s.cfg.PublicURL + callbackRoute }

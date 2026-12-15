@@ -39,6 +39,7 @@ type liveKey struct {
 	Models    []string
 	Metadata  map[string]any
 	Blocked   bool
+	seq       int // order of creation
 }
 
 // FakeGateway is a LiteLLM admin stub: exported fields configure responses, accessors read recorded state back.
@@ -46,9 +47,18 @@ type FakeGateway struct {
 	MasterKey string
 	SpendUSD  float64       // lifetime spend the stub reports for any key
 	Activity  []ActivityRow // what /user/daily/activity aggregates
+	// OmitListTotals drops total_pages and total_count from the unfiltered /key/list, as a changed gateway might.
+	OmitListTotals bool
+	// IgnoreListOrder serves the unfiltered /key/list newest first whatever order is asked, as a changed gateway might.
+	IgnoreListOrder bool
+	// OnListPage runs before a page of the unfiltered /key/list is served, to play a key issued during a read.
+	OnListPage func(page int)
 
 	mu              sync.Mutex
+	seq             int             // keys created so far
 	fail            map[string]bool // admin paths that answer 500, to play a gateway going down mid-flow
+	calls           map[string]int  // authorized requests served or failed, by admin path
+	refuseUpdate    map[string]bool // token hashes whose /key/update answers 500
 	lateMint        bool            // /key/generate lands its row, then answers 500: a reply lost after the work
 	raceAlias       bool            // the next alias lookup and alias check see nothing: a commit landing just after them
 	generated       []GenerateCall
@@ -114,6 +124,22 @@ func (g *FakeGateway) SetMetadataField(key, field string, value any) {
 	live.Metadata = metadata
 }
 
+// SetModels overwrites the scope of a live key, as a key issued under an earlier catalog carries it.
+func (g *FakeGateway) SetModels(key string, models []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.live[usage.TokenHash(key)].Models = models
+}
+
+// Key is a live key as the stub holds it, by raw value or token hash.
+func (g *FakeGateway) Key(key string) usage.KeyInfo {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	live := g.live[usage.TokenHash(key)]
+	return usage.KeyInfo{Alias: live.Alias, MaxBudgetUSD: live.MaxBudget, RPMLimit: live.RPMLimit,
+		Models: slices.Clone(live.Models), Metadata: maps.Clone(live.Metadata), Blocked: live.Blocked}
+}
+
 // Delete removes a key, as an operator cleaning up does.
 func (g *FakeGateway) Delete(key string) {
 	g.mu.Lock()
@@ -129,6 +155,23 @@ func (g *FakeGateway) SetFail(path string, fail bool) {
 		g.fail = map[string]bool{}
 	}
 	g.fail[path] = fail
+}
+
+// Calls is how many authorized requests an admin path has received.
+func (g *FakeGateway) Calls(path string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.calls[path]
+}
+
+// RefuseUpdate makes /key/update answer 500 for one key, given raw or as its token hash, and serve the others.
+func (g *FakeGateway) RefuseUpdate(key string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.refuseUpdate == nil {
+		g.refuseUpdate = map[string]bool{}
+	}
+	g.refuseUpdate[usage.TokenHash(key)] = true
 }
 
 // generate records the request and echoes it back as LiteLLM does, minting a key when the caller named none and refusing
@@ -184,7 +227,8 @@ func (g *FakeGateway) mint(call *GenerateCall) error {
 	}
 	// The pinned LiteLLM upserts on the token with an empty update: a repeat succeeds and changes nothing.
 	if _, taken := g.live[usage.TokenHash(call.Key)]; !taken {
-		g.live[usage.TokenHash(call.Key)] = &liveKey{Alias: call.Alias, MaxBudget: call.MaxBudget, RPMLimit: call.RPMLimit,
+		g.seq++
+		g.live[usage.TokenHash(call.Key)] = &liveKey{seq: g.seq, Alias: call.Alias, MaxBudget: call.MaxBudget, RPMLimit: call.RPMLimit,
 			Models: call.Models, Metadata: call.Metadata, Blocked: call.Blocked}
 	}
 	return nil
@@ -195,10 +239,49 @@ func (g *FakeGateway) fields(token string, key *liveKey) map[string]any {
 		"rpm_limit": key.RPMLimit, "models": key.Models, "metadata": key.Metadata, "blocked": key.Blocked}
 }
 
+// maxKeyPage is the largest page the pinned LiteLLM serves from /key/list.
+const maxKeyPage = 100
+
+// listAll is /key/list without a filter: every key, a page at a time. As the pinned LiteLLM serves it: newest first,
+// or oldest first when asked with sort_by=created_at and sort_order=asc, each reply with the totals of its moment.
+func (g *FakeGateway) listAll(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	if page < 1 || size < 1 || size > maxKeyPage {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		return
+	}
+	if g.OnListPage != nil {
+		g.OnListPage(page)
+	}
+	g.mu.Lock()
+	tokens := slices.SortedFunc(maps.Keys(g.live), func(a, b string) int { return g.live[b].seq - g.live[a].seq })
+	query := r.URL.Query()
+	if !g.IgnoreListOrder && query.Get("sort_by") == "created_at" && query.Get("sort_order") == "asc" {
+		slices.Reverse(tokens)
+	}
+	pages := (len(tokens) + size - 1) / size
+	keys := []map[string]any{}
+	for _, token := range tokens[min((page-1)*size, len(tokens)):min(page*size, len(tokens))] {
+		keys = append(keys, g.fields(token, g.live[token]))
+	}
+	g.mu.Unlock()
+	reply := map[string]any{"keys": keys}
+	if !g.OmitListTotals {
+		reply["total_count"], reply["current_page"], reply["total_pages"] = len(tokens), page, pages
+	}
+	assert.NoError(t, json.NewEncoder(w).Encode(reply), "testsupport: key/list reply")
+}
+
 // list is the exact alias filter with full objects, as LiteLLM's /key/list answers it.
 func (g *FakeGateway) list(t *testing.T) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.Query().Has("key_alias") {
+			g.listAll(t, w, r)
+			return
+		}
 		alias := r.URL.Query().Get("key_alias")
 		keys := make([]map[string]any, 0, 1)
 		g.mu.Lock()
@@ -243,11 +326,21 @@ func (g *FakeGateway) update(t *testing.T) http.HandlerFunc {
 			w.WriteHeader(http.StatusBadRequest) // LiteLLM reports an unknown key on /key/update as a bad request
 			return
 		}
+		if g.refuseUpdate[usage.TokenHash(param)] {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if v, set := body["max_budget"].(float64); set {
 			key.MaxBudget = v
 		}
 		if v, set := body["metadata"].(map[string]any); set {
 			key.Metadata = v
+		}
+		if raw, set := body["models"].([]any); set {
+			key.Models = nil
+			for _, m := range raw {
+				key.Models = append(key.Models, fmt.Sprint(m))
+			}
 		}
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"key": param}), "testsupport: key/update reply")
 	}
@@ -267,6 +360,10 @@ func (g *FakeGateway) authed(next http.HandlerFunc, path string) http.HandlerFun
 			return
 		}
 		g.mu.Lock()
+		if g.calls == nil {
+			g.calls = map[string]int{}
+		}
+		g.calls[path]++
 		failing := g.fail[path]
 		g.mu.Unlock()
 		if failing {

@@ -1,13 +1,17 @@
 package usage_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sealedin/gateway/internal/limits"
@@ -117,6 +121,78 @@ func TestSetBudgetChangesTheBudgetAndMetadataTogether(t *testing.T) {
 	require.Equal(t, map[string]any{"a": "b"}, info.Metadata)
 	require.Equal(t, "alice", info.Alias)
 	require.Error(t, gw.SetBudget(t.Context(), "sk-nobody", 1, nil))
+}
+
+// Every key comes back, however many pages the gateway splits them into.
+func TestKeysReadsEveryPage(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	gw := fake.Client(t)
+	const issued = 205
+	for i := range issued {
+		_, err := gw.Issue(t.Context(), "key-"+strconv.Itoa(i), usage.KeyLimits{MaxBudgetUSD: 1, Models: []string{"m"}, RPMLimit: 1})
+		require.NoError(t, err)
+	}
+	keys, err := gw.Keys(t.Context())
+	require.NoError(t, err)
+	require.Len(t, keys, issued)
+	seen := map[string]bool{}
+	for _, key := range keys {
+		require.Len(t, key.Token, 64)
+		seen[key.Alias] = true
+	}
+	require.Len(t, seen, issued)
+}
+
+// issueDuringRead issues n keys and has one more issued when the second page of a read is asked for.
+func issueDuringRead(t *testing.T, fake *testsupport.FakeGateway, n int) *usage.Gateway {
+	t.Helper()
+	gw := fake.Client(t)
+	limits := usage.KeyLimits{MaxBudgetUSD: 1, Models: []string{"m"}, RPMLimit: 1}
+	for i := range n {
+		_, err := gw.Issue(t.Context(), "key-"+strconv.Itoa(i), limits)
+		require.NoError(t, err)
+	}
+	var once sync.Once
+	fake.OnListPage = func(page int) {
+		if page == 2 {
+			once.Do(func() {
+				_, err := gw.Issue(context.WithoutCancel(t.Context()), "late", limits)
+				assert.NoError(t, err)
+			})
+		}
+	}
+	return gw
+}
+
+// The read asks for the oldest first, so a key issued while it runs lands at the end and is read with the rest.
+func TestKeysReadsAKeyIssuedDuringTheRead(t *testing.T) {
+	t.Parallel()
+	gw := issueDuringRead(t, &testsupport.FakeGateway{MasterKey: masterKey}, 150)
+	keys, err := gw.Keys(t.Context())
+	require.NoError(t, err)
+	require.Len(t, keys, 151)
+}
+
+// A gateway that serves the newest first moves a read key onto the next page when one is issued: the read sees a key
+// twice and is refused, not returned with one key double.
+func TestKeysRefusesAKeyReadTwice(t *testing.T) {
+	t.Parallel()
+	gw := issueDuringRead(t, &testsupport.FakeGateway{MasterKey: masterKey, IgnoreListOrder: true}, 150)
+	_, err := gw.Keys(t.Context())
+	require.ErrorContains(t, err, "twice")
+}
+
+func TestSetModelsChangesTheScopeOnly(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey}
+	gw := fake.Client(t)
+	issued, err := gw.Issue(t.Context(), "alice", usage.KeyLimits{MaxBudgetUSD: 3, Models: []string{"a"}, RPMLimit: 9,
+		Metadata: map[string]any{"note": "kept"}})
+	require.NoError(t, err)
+	require.NoError(t, gw.SetModels(t.Context(), usage.TokenHash(issued.Key), []string{"a", "b"}))
+	require.Equal(t, usage.KeyInfo{Alias: "alice", MaxBudgetUSD: 3, RPMLimit: 9, Models: []string{"a", "b"},
+		Metadata: map[string]any{"note": "kept"}}, fake.Key(issued.Key))
 }
 
 // A second key under one alias is refused at the gateway when the first is already there.

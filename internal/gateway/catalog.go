@@ -2,7 +2,11 @@ package gateway
 
 import (
 	"slices"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/sealedin/gateway/internal/limits"
 )
 
 // ProviderChutes and Tier name the first upstream and what every catalog model is: a GPU TEE instance behind the attested
@@ -14,7 +18,11 @@ const (
 
 // CatalogModel is one priced model of the signed catalog.
 type CatalogModel struct {
-	ID               string `json:"id"` // the gateway model id a client requests
+	ID               string `json:"id"`   // the gateway model id a client requests
+	Name             string `json:"name"` // what a page calls the model
+	Uncensored       bool   `json:"uncensored"`
+	MaxInputTokens   int    `json:"max_input_tokens"`
+	MaxOutputTokens  int    `json:"max_output_tokens"` // the egress clamps a request to it
 	InputUSDPerMTok  string `json:"input_usd_per_mtok"`
 	OutputUSDPerMTok string `json:"output_usd_per_mtok"`
 	Provider         string `json:"provider"`
@@ -30,10 +38,46 @@ type CatalogMember struct {
 	UpstreamID string `json:"upstream_id"`
 }
 
-// Catalog is the measured price sheet with its provenance, the content the identity signs.
+// PriceList is the public list an upstream's prices and limits were read from, and the day they were read.
+type PriceList struct {
+	Provider string `json:"provider"`
+	URL      string `json:"url"`
+	AsOf     string `json:"as_of"`
+}
+
+// Limits is what the gateway enforces on every client, each value read from the constant that enforces it.
+type Limits struct {
+	MinPurchaseUSD           string `json:"min_purchase_usd"`            // a decimal like a price; a purchase has no maximum
+	DefaultRequestsPerMinute int    `json:"default_requests_per_minute"` // of a bought key; an issuer may name another
+	ParallelRequests         int    `json:"parallel_requests"`
+	RequestBodyBytes         int    `json:"request_body_bytes"`
+	CallTimeoutSeconds       int    `json:"call_timeout_seconds"`
+	KeyRecoverWindowSeconds  int    `json:"key_recover_window_seconds"`
+	UpstreamReattestSeconds  int    `json:"upstream_reattest_seconds"`
+}
+
+// MeasuredLimits is the limits of every deployment.
+func MeasuredLimits() Limits {
+	seconds := func(d time.Duration) int { return int(d / time.Second) }
+	return Limits{MinPurchaseUSD: strconv.Itoa(limits.MinPurchaseUSD), DefaultRequestsPerMinute: limits.DefaultRPM,
+		ParallelRequests: limits.ParallelRequests, RequestBodyBytes: limits.RequestBodyBytes,
+		CallTimeoutSeconds: seconds(limits.UpstreamCall), KeyRecoverWindowSeconds: seconds(limits.RecoverWindow),
+		UpstreamReattestSeconds: seconds(limits.UpstreamReattest)}
+}
+
+// PriceLists is the list of each upstream, in the order the upstreams joined.
+func PriceLists() []PriceList {
+	return []PriceList{
+		{Provider: ProviderChutes, URL: ChutesListSource, AsOf: ChutesListAsOf},
+		{Provider: ProviderNearAI, URL: NearAIListSource, AsOf: NearAIListAsOf},
+	}
+}
+
+// Catalog is the measured price sheet with its provenance, the content the identity signs. Fields are only ever
+// added: a client reads the ones it knows and ignores the rest.
 type Catalog struct {
-	ListAsOf      string         `json:"list_as_of"`
-	ListSource    string         `json:"list_source"`
+	Limits        Limits         `json:"limits"`
+	ListSources   []PriceList    `json:"list_sources"`
 	MarkupPercent uint           `json:"markup_percent"`
 	Models        []CatalogModel `json:"models"`
 	PayTo         string         `json:"pay_to"`   // the treasury a purchase pays
@@ -51,7 +95,9 @@ func CatalogFor(terms Terms) Catalog {
 	models := make([]CatalogModel, 0, len(prices))
 	for upstream, o := range sold() {
 		in, out := prices[upstream].USDPerMTok()
-		model := CatalogModel{ID: ServedModel(upstream), InputUSDPerMTok: in, OutputUSDPerMTok: out,
+		d := detailOf(upstream)
+		model := CatalogModel{ID: ServedModel(upstream), Name: d.name, Uncensored: d.uncensored,
+			MaxInputTokens: o.maxInput, MaxOutputTokens: o.maxOutput, InputUSDPerMTok: in, OutputUSDPerMTok: out,
 			Provider: o.members[0].Provider, Tier: Tier, UpstreamID: upstream}
 		if len(o.members) > 1 {
 			model.Provider = ProviderClass
@@ -62,6 +108,6 @@ func CatalogFor(terms Terms) Catalog {
 		models = append(models, model)
 	}
 	slices.SortFunc(models, func(a, b CatalogModel) int { return strings.Compare(a.ID, b.ID) })
-	return Catalog{ListAsOf: ListAsOf, ListSource: ListSource, MarkupPercent: MarkupPercent, Models: models,
+	return Catalog{Limits: MeasuredLimits(), ListSources: PriceLists(), MarkupPercent: MarkupPercent, Models: models,
 		PayTo: terms.Treasury, Networks: []string{terms.Network}, Asset: terms.Asset}
 }

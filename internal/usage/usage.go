@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/sealedin/gateway/internal/limits"
@@ -27,7 +28,7 @@ const (
 	// MasterKeyPurpose labels that derivation for the agent.
 	MasterKeyPurpose = "litellm master key"
 	// DefaultRPMLimit is the rate limit of a key whose issuer names none.
-	DefaultRPMLimit = 60
+	DefaultRPMLimit = limits.DefaultRPM
 	// aliasField is LiteLLM's name for the key alias in bodies, replies and the /key/list filter.
 	aliasField = "key_alias"
 )
@@ -126,7 +127,7 @@ func (g *Gateway) Issue(ctx context.Context, alias string, bounds KeyLimits) (Is
 		body["metadata"] = bounds.Metadata
 	}
 	if bounds.Key != "" {
-		body["key"] = bounds.Key
+		body[keyParam] = bounds.Key
 	}
 	if bounds.Blocked {
 		body["blocked"] = true
@@ -172,7 +173,7 @@ func (g *Gateway) LookupKey(ctx context.Context, key string) (KeyInfo, error) {
 		Info keyFields `json:"info"`
 	}
 	token := TokenHash(key)
-	err := g.get(ctx, "/key/info", url.Values{"key": {token}}, &reply)
+	err := g.get(ctx, "/key/info", url.Values{keyParam: {token}}, &reply)
 	if status, ok := errors.AsType[*statusError](err); ok && status.code == http.StatusNotFound {
 		return KeyInfo{}, ErrKeyUnknown
 	}
@@ -186,7 +187,66 @@ func (g *Gateway) LookupKey(ctx context.Context, key string) (KeyInfo, error) {
 // SetBudget changes one key's budget and replaces its whole metadata in one update, given raw or as its token hash.
 func (g *Gateway) SetBudget(ctx context.Context, key string, budgetUSD float64, metadata map[string]any) error {
 	var reply struct{}
-	return g.post(ctx, "/key/update", map[string]any{"key": key, "max_budget": budgetUSD, "metadata": metadata}, &reply)
+	return g.post(ctx, "/key/update", map[string]any{keyParam: key, "max_budget": budgetUSD, "metadata": metadata}, &reply)
+}
+
+const (
+	// keyParam names a key, raw or as its hash, in the admin API's requests.
+	keyParam = "key"
+	// keyPageSize is the largest page /key/list serves.
+	keyPageSize = 100
+	// maxKeyPages bounds one read of every key: more is refused, not half-read.
+	maxKeyPages = 1000
+)
+
+// Keys reads every key the gateway holds through /key/list, a page at a time, oldest first: a key issued during the
+// read then lands on the last page and moves none of the others. The reply's total_pages and total_count are required,
+// as the pinned gateway sends them. A key met twice (the order was not kept) or a count that differs from what was
+// read is an error, and the read is done again, never a silent half. A key deleted during the read can still make one
+// later key be missed without a sign: nothing of ours deletes keys, and the next pass reaches it.
+func (g *Gateway) Keys(ctx context.Context) ([]KeyInfo, error) {
+	const path = "/key/list"
+	var keys []KeyInfo
+	seen := map[string]bool{}
+	for page := 1; ; page++ {
+		if page > maxKeyPages {
+			return nil, fmt.Errorf("usage: %s: more than %d pages", path, maxKeyPages)
+		}
+		query := url.Values{"return_full_object": {"true"}, "page": {strconv.Itoa(page)}, "size": {strconv.Itoa(keyPageSize)},
+			"sort_by": {"created_at"}, "sort_order": {"asc"}}
+		var reply struct {
+			Keys       []keyFields `json:"keys"`
+			TotalPages *int        `json:"total_pages"`
+			TotalCount *int        `json:"total_count"`
+		}
+		if err := g.get(ctx, path, query, &reply); err != nil {
+			return nil, err
+		}
+		if reply.TotalPages == nil || reply.TotalCount == nil {
+			return nil, fmt.Errorf("usage: %s: reply carries no total_pages or total_count", path)
+		}
+		for _, k := range reply.Keys {
+			if seen[k.Token] {
+				return nil, fmt.Errorf("usage: %s: a key came twice: the keys changed during the read", path)
+			}
+			seen[k.Token] = true
+			keys = append(keys, k.info())
+		}
+		if page < *reply.TotalPages {
+			continue
+		}
+		if len(keys) != *reply.TotalCount {
+			return nil, fmt.Errorf("usage: %s: read %d keys of %d: the keys changed during the read", path, len(keys),
+				*reply.TotalCount)
+		}
+		return keys, nil
+	}
+}
+
+// SetModels replaces the scope of one key, given raw or as its token hash, and nothing else of it.
+func (g *Gateway) SetModels(ctx context.Context, key string, models []string) error {
+	var reply struct{}
+	return g.post(ctx, "/key/update", map[string]any{keyParam: key, "models": models}, &reply)
 }
 
 // scrubURL drops the URL an http.Client error quotes, query string included.

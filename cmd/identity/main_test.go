@@ -752,6 +752,25 @@ func TestEndToEndUsesTheMeasuredImages(t *testing.T) {
 	}
 }
 
+// The site's origin may read the public signed payloads and claim a key, and no other route answers a browser of
+// another origin: the three matchers of the CORS block name the same four paths.
+func TestEdgeAllowsTheSiteOriginOnPublicRoutesOnly(t *testing.T) {
+	t.Parallel()
+	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
+	require.NoError(t, err)
+	block := caddyBlock(t, string(caddyfile), "(buyerpage)")
+	paths := regexp.MustCompile(`(?m)^\s*(?:@buyerpaths )?path (.+)$`).FindAllStringSubmatch(block, -1)
+	require.Len(t, paths, 3, "the Vary matcher, the origin matcher and the preflight matcher")
+	for _, m := range paths {
+		require.Equal(t, []string{"/v1/keys/claim", "/v1/catalog", "/v1/quote", "/v1/tls"}, strings.Fields(m[1]))
+	}
+	require.Equal(t, 2, strings.Count(block, "header Origin https://sealedin.ai"), "the one allowed origin")
+	require.Contains(t, block, "Access-Control-Allow-Origin https://sealedin.ai")
+	require.NotContains(t, block, "*", "no wildcard origin")
+	site := caddyBlock(t, string(caddyfile), "{$EDGE_DOMAIN}")
+	require.Less(t, strings.Index(site, "import buyerpage"), strings.Index(site, "@sales"), "the headers are set before any table answers")
+}
+
 // Two measured settings a hang-up or one bad route would otherwise turn into a leak or an outage.
 func TestMeasuredSettingsStayInPlace(t *testing.T) {
 	t.Parallel()

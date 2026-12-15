@@ -10,12 +10,12 @@ import (
 )
 
 // gateway/chutes-prices.yaml mirrors these; the sheet is list × (100 + MarkupPercent) / 100, exact, per the list test.
-// MarkupPercent is the one markup parameter: listPrices() carries the upstream list, CanonicalModelPrices() applies it.
+// MarkupPercent is the one markup parameter: chutesList() carries the upstream list, CanonicalModelPrices() applies it.
 const (
-	ListSource    = "https://llm.chutes.ai/v1/models"
-	ListAsOf      = "2026-12-14"
-	MarkupPercent = 0
-	percent       = 100
+	ChutesListSource = "https://llm.chutes.ai/v1/models"
+	ChutesListAsOf   = "2026-12-14"
+	MarkupPercent    = 0
+	percent          = 100
 )
 
 const (
@@ -29,6 +29,19 @@ const (
 	maxOutputErgo        = 131072
 )
 
+// The Chutes models sold on their own.
+const (
+	chutesGLM                = "zai-org/GLM-5.2-TEE"
+	chutesKimi               = "moonshotai/Kimi-K3-TEE"
+	chutesErgo               = "Amazon-FMR/Ergo-TEE"
+	chutesGLMFlashUncensored = "dealignai/GLM-5.3-Flash-UNCENSORED-TEE"
+	chutesGemmaHeretic       = "coder3101/gemma-4-31B-it-heretic-TEE"
+	chutesQwen4              = "Qwen/Qwen4-35B-A3B-TEE"
+	chutesGemma26            = "google/gemma-4-26B-A4B-it-TEE"
+	chutesGemmaTurbo         = "google/gemma-4-31B-turbo-TEE"
+	chutesInkling            = "thinkingmachines/Inkling-2-Mini-TEE"
+)
+
 // MaxOutputTokens is the output limit of each id the egress serves: a model's own, a class's lowest among its
 // members. LiteLLM reserves against it, and the egress clamps every request to it, so a larger max_tokens cannot overrun.
 func MaxOutputTokens() map[string]int {
@@ -37,24 +50,6 @@ func MaxOutputTokens() map[string]int {
 		limits[id] = o.maxOutput
 	}
 	return limits
-}
-
-// chutesMaxOutput is each Chutes model's max_output_length on the list gateway/chutes-prices.yaml names with its date.
-func chutesMaxOutput() map[string]int {
-	return map[string]int{
-		"zai-org/GLM-5.2-TEE":                    maxOutputGLM,
-		"moonshotai/Kimi-K3-TEE":                 maxOutputKimi,
-		chutesQwen:                               maxOutputQwen,
-		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE": maxOutputGLMFlash,
-		chutesDeepSeekUncensored:                 maxOutputDeepSeekV41,
-		chutesQwenUncensored:                     maxOutputQwen,
-		"coder3101/gemma-4-31B-it-heretic-TEE":   maxOutputGemma,
-		"Qwen/Qwen4-35B-A3B-TEE":                 maxOutputQwen,
-		"google/gemma-4-26B-A4B-it-TEE":          maxOutputGemma,
-		"google/gemma-4-31B-turbo-TEE":           maxOutputGemma,
-		"thinkingmachines/Inkling-2-Mini-TEE":    maxOutputInkling,
-		"Amazon-FMR/Ergo-TEE":                    maxOutputErgo,
-	}
 }
 
 const (
@@ -100,23 +95,48 @@ func microUSDPerMTok(costPerToken string) (uint64, error) {
 	return r.Num().Uint64(), nil
 }
 
-// listPrices is the ListAsOf Chutes list in micro-USD per million tokens, the models of gateway/chutes-prices.yaml.
+// chutesList is the Chutes list of ChutesListAsOf in micro-USD per million tokens, with each model's max_output_length
+// and context_length: the models of gateway/chutes-prices.yaml.
 //
 //nolint:mnd // price sheet: the literals are the data
-func listPrices() map[string]Price {
-	return map[string]Price{
-		"zai-org/GLM-5.2-TEE":                    {InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
-		"moonshotai/Kimi-K3-TEE":                 {InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
-		chutesQwen:                               {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_250_000},
-		"dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
-		chutesDeepSeekUncensored:                 {InputMicroUSDPerMTok: 350_000, OutputMicroUSDPerMTok: 1_400_000},
-		chutesQwenUncensored:                     {InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_500_000},
-		"coder3101/gemma-4-31B-it-heretic-TEE":   {InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
-		"Qwen/Qwen4-35B-A3B-TEE":                 {InputMicroUSDPerMTok: 29_000, OutputMicroUSDPerMTok: 175_000},
-		"google/gemma-4-26B-A4B-it-TEE":          {InputMicroUSDPerMTok: 32_000, OutputMicroUSDPerMTok: 117_000},
-		"google/gemma-4-31B-turbo-TEE":           {InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
-		"thinkingmachines/Inkling-2-Mini-TEE":    {InputMicroUSDPerMTok: 24_100, OutputMicroUSDPerMTok: 96_500},
-		"Amazon-FMR/Ergo-TEE":                    {InputMicroUSDPerMTok: 850_000, OutputMicroUSDPerMTok: 2_650_000},
+func chutesList() map[string]listed {
+	return map[string]listed{
+		chutesGLM: {
+			Price:     Price{InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
+			maxOutput: maxOutputGLM, maxInput: context1M},
+		chutesKimi: {
+			Price:     Price{InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
+			maxOutput: maxOutputKimi, maxInput: context1M},
+		chutesQwen: {
+			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_250_000},
+			maxOutput: maxOutputQwen, maxInput: context262K},
+		chutesGLMFlashUncensored: {
+			Price:     Price{InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
+			maxOutput: maxOutputGLMFlash, maxInput: context1M},
+		chutesDeepSeekUncensored: {
+			Price:     Price{InputMicroUSDPerMTok: 350_000, OutputMicroUSDPerMTok: 1_400_000},
+			maxOutput: maxOutputDeepSeekV41, maxInput: context1M},
+		chutesQwenUncensored: {
+			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_500_000},
+			maxOutput: maxOutputQwen, maxInput: context262K},
+		chutesGemmaHeretic: {
+			Price:     Price{InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
+			maxOutput: maxOutputGemma, maxInput: context131K},
+		chutesQwen4: {
+			Price:     Price{InputMicroUSDPerMTok: 29_000, OutputMicroUSDPerMTok: 175_000},
+			maxOutput: maxOutputQwen, maxInput: context1M},
+		chutesGemma26: {
+			Price:     Price{InputMicroUSDPerMTok: 32_000, OutputMicroUSDPerMTok: 117_000},
+			maxOutput: maxOutputGemma, maxInput: context262K},
+		chutesGemmaTurbo: {
+			Price:     Price{InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
+			maxOutput: maxOutputGemma, maxInput: context131K},
+		chutesInkling: {
+			Price:     Price{InputMicroUSDPerMTok: 24_100, OutputMicroUSDPerMTok: 96_500},
+			maxOutput: maxOutputInkling, maxInput: context262K},
+		chutesErgo: {
+			Price:     Price{InputMicroUSDPerMTok: 850_000, OutputMicroUSDPerMTok: 2_650_000},
+			maxOutput: maxOutputErgo, maxInput: context1M},
 	}
 }
 
