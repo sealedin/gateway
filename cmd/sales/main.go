@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sealedin/gateway/internal/gateway"
 	"github.com/sealedin/gateway/internal/sales"
 	"github.com/sealedin/gateway/internal/solanarpc"
-	"github.com/sealedin/gateway/internal/usage"
 	"github.com/sealedin/gateway/internal/x402"
+	"github.com/sealedin/gateway/router/gateway"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 const (

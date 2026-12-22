@@ -16,14 +16,14 @@ import (
 
 	nearaisdk "github.com/nearai/inference-sdk/go"
 
-	"github.com/sealedin/gateway/internal/egress"
-	"github.com/sealedin/gateway/internal/egress/chutes"
-	"github.com/sealedin/gateway/internal/egress/nearai"
-	"github.com/sealedin/gateway/internal/egress/upstream"
-	"github.com/sealedin/gateway/internal/gateway"
-	"github.com/sealedin/gateway/internal/limits"
-	"github.com/sealedin/gateway/internal/teeverify/nvidia"
-	"github.com/sealedin/gateway/internal/teeverify/tdx"
+	"github.com/sealedin/gateway/router/egress"
+	"github.com/sealedin/gateway/router/egress/chutes"
+	"github.com/sealedin/gateway/router/egress/nearai"
+	"github.com/sealedin/gateway/router/egress/upstream"
+	"github.com/sealedin/gateway/router/gateway"
+	"github.com/sealedin/gateway/router/limits"
+	"github.com/sealedin/gateway/router/teeverify/nvidia"
+	"github.com/sealedin/gateway/router/teeverify/tdx"
 )
 
 const (

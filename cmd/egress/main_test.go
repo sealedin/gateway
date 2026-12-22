@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sealedin/gateway/internal/gateway"
+	"github.com/sealedin/gateway/router/gateway"
 )
 
 func TestRunRefusesToStartWithoutKeyOrPolicy(t *testing.T) {

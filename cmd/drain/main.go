@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sealedin/gateway/internal/drain"
-	"github.com/sealedin/gateway/internal/limits"
+	"github.com/sealedin/gateway/router/drain"
+	"github.com/sealedin/gateway/router/limits"
 )
 
 const (

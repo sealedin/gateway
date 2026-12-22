@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/sealedin/gateway/internal/httpjson"
-	"github.com/sealedin/gateway/internal/usage"
 	"github.com/sealedin/gateway/internal/x402"
+	"github.com/sealedin/gateway/router/httpjson"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 const settledNotCredited = "payment settled but the key is not issued yet: call " + recoverRoute

@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/sealedin/gateway/internal/coinpay"
-	"github.com/sealedin/gateway/internal/operator"
+	"github.com/sealedin/gateway/router/operator"
 )
 
 const (

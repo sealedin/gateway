@@ -11,9 +11,9 @@ import (
 
 	"github.com/gagliardetto/solana-go"
 
-	"github.com/sealedin/gateway/internal/httpjson"
-	"github.com/sealedin/gateway/internal/usage"
 	"github.com/sealedin/gateway/internal/x402"
+	"github.com/sealedin/gateway/router/httpjson"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 const (

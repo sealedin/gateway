@@ -17,10 +17,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sealedin/gateway/internal/enclave"
-	"github.com/sealedin/gateway/internal/gateway"
-	"github.com/sealedin/gateway/internal/keys"
-	"github.com/sealedin/gateway/internal/limits"
+	"github.com/sealedin/gateway/router/enclave"
+	"github.com/sealedin/gateway/router/gateway"
+	"github.com/sealedin/gateway/router/keys"
+	"github.com/sealedin/gateway/router/limits"
 )
 
 // goRoutes is every "METHOD /path" a package registers on a ServeMux, read from its source: the first argument of each
@@ -186,7 +186,8 @@ func TestAPIDescriptionListsTheRoutes(t *testing.T) {
 	t.Parallel()
 	doc, _ := readAPIDoc(t)
 	internal := func(pkg string) string { return filepath.Join("..", "..", "internal", pkg) }
-	behindEdge := slices.Concat(goRoutes(t, "."), goRoutes(t, internal("enclave")), goRoutes(t, internal("keys")),
+	router := func(pkg string) string { return filepath.Join("..", "..", "router", pkg) }
+	behindEdge := slices.Concat(goRoutes(t, "."), goRoutes(t, router("enclave")), goRoutes(t, router("keys")),
 		goRoutes(t, internal("sales")))
 	outside := map[string][]string{
 		"https://pay.sealedin.ai":   goRoutes(t, internal("coinpay")),
