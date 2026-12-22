@@ -1269,7 +1269,7 @@
         "tags": [
           "operator"
         ],
-        "summary": "Usage aggregates by model, key alias and day",
+        "summary": "Usage aggregates by model, key alias and day, and the upstream calls by provider and catalog id",
         "security": [
           {
             "bearerOperator": []
@@ -1277,7 +1277,7 @@
         ],
         "responses": {
           "200": {
-            "description": "period, totals, by_model, by_key and by_day. Aggregates only",
+            "description": "period, totals, by_model, by_key, by_day and upstream (calls, failures, failovers, time to first token, duration, output speed; absent when the egress does not answer). Aggregates only",
             "content": {
               "application/json": {
                 "schema": {

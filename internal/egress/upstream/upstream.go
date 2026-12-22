@@ -28,6 +28,8 @@ type Reply struct {
 // Call is what one upstream call reports for its log line: routing and timing, never content, keys or nonces.
 type Call struct {
 	Provider, Model  string // the member that answered, set by the router
+	Skipped          int    // members of the class tried before this one, set by the router
+	SlowStarts       int    // those of them left for not starting in time, set by the router
 	Chute, Instance  string
 	AttestWait       time.Duration
 	Sent             time.Time // when the request left; zero if it never did

@@ -60,10 +60,11 @@ func (r *Router) Invoke(ctx context.Context, model, path string, stream bool, bo
 		return nil, fmt.Errorf("%w: %s", upstream.ErrUnknownModel, model)
 	}
 	var err error
+	slowStarts := 0
 	for i, member := range members {
 		last := i == len(members)-1
 		var reply *upstream.Reply
-		attempt := upstream.Call{Provider: member.Provider, Model: member.Model}
+		attempt := upstream.Call{Provider: member.Provider, Model: member.Model, Skipped: i, SlowStarts: slowStarts}
 		reply, err = r.try(ctx, member, path, stream, body, &attempt, !last)
 		*call = attempt
 		if err == nil {
@@ -77,6 +78,9 @@ func (r *Router) Invoke(ctx context.Context, model, path string, stream bool, bo
 		}
 		if last || ctx.Err() != nil || !failsOver(err) {
 			return nil, err
+		}
+		if errors.Is(err, errSlowStart) {
+			slowStarts++
 		}
 		r.log.Warn("egress: member failed, trying the next", "model", model, "member", member.Name(),
 			"reason", refusalStatus(err), "err", err)

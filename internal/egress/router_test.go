@@ -114,6 +114,8 @@ func TestRouterFailsOver(t *testing.T) {
 			require.Contains(t, out, `"model":"b/backup-id"`)
 			require.Contains(t, backup.gotBody, `"model":"backup-id"`)
 			require.Equal(t, "b", call.Provider)
+			require.Equal(t, 1, call.Skipped)
+			require.Zero(t, call.SlowStarts)
 		})
 	}
 }
@@ -141,6 +143,8 @@ func TestRouterLeavesASlowStart(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, `"model":"b/backup-id"`)
 	require.Equal(t, "backup-id", call.Model)
+	require.Equal(t, 1, call.Skipped)
+	require.Equal(t, 1, call.SlowStarts)
 }
 
 // A member can wait on a round of attestation that ignores the context: the deadline still holds.
@@ -151,7 +155,7 @@ func TestRouterLeavesAMemberStuckBeforeItsReply(t *testing.T) {
 	out, call, err := invoke(t, classRouter(t, cheap, backup, 20*time.Millisecond), classID, true)
 	require.NoError(t, err)
 	require.Contains(t, out, `"model":"b/backup-id"`)
-	require.Equal(t, upstream.Call{Provider: "b", Model: "backup-id", Instance: "i-backup-id"}, call)
+	require.Equal(t, upstream.Call{Provider: "b", Model: "backup-id", Skipped: 1, SlowStarts: 1, Instance: "i-backup-id"}, call)
 }
 
 func TestRouterWaitsForTheLastMember(t *testing.T) {
