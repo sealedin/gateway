@@ -20,6 +20,7 @@ import (
 
 	"github.com/mr-tron/base58"
 
+	"github.com/sealedin/gateway/internal/callstats"
 	"github.com/sealedin/gateway/internal/enclave"
 	"github.com/sealedin/gateway/internal/gateway"
 	"github.com/sealedin/gateway/internal/keys"
@@ -31,6 +32,7 @@ const (
 	defaultPrivateAddr = ":8473" // reached only by the in-TD edge, never published
 	defaultEdgeAddr    = "edge:443"
 	defaultGatewayURL  = "http://gateway:4000" // LiteLLM's admin API on the compose network, never published
+	defaultEgressURL   = "http://egress:8474"  // the egress on the compose network: read for its call sums only
 	// gatewayTimeout must stay below writeTimeout so a slow LiteLLM yields a 502, not a torn reply; the scripts'
 	// --max-time 15 sits above both.
 	gatewayTimeout = 8 * time.Second
@@ -77,6 +79,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	edgeAddr := flags.String("edge", defaultEdgeAddr, "edge TLS address whose certificate the enclave key endorses")
 	edgeSNI := flags.String("edge-sni", "", "SNI server name for the edge handshake (empty sends none)")
 	gatewayURL := flags.String("gateway", defaultGatewayURL, "LiteLLM base URL the key issuance calls with the in-CVM master key")
+	egressURL := flags.String("egress", defaultEgressURL, "egress base URL the operator's stats read the upstream call sums from")
 	masterKeyFile := flags.String("master-key-file", defaultMasterKeyFile,
 		"file the attested identity writes the derived LiteLLM master key to for the gateway (shared tmpfs volume)")
 	virtualKeySecretFile := flags.String("virtual-key-secret-file", defaultVirtualKeySecretFile,
@@ -102,6 +105,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if err != nil {
 		logger.Error("key issuance init failed", "err", err)
 		return exitError
+	}
+	egressClient := &http.Client{Timeout: gatewayTimeout}
+	issuer.Upstream = func(ctx context.Context) (callstats.Snapshot, error) {
+		return callstats.Fetch(ctx, egressClient, *egressURL)
 	}
 	defer func() {
 		stop() // ends the pass over the keys, which is then waited for

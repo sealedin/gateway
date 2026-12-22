@@ -86,6 +86,8 @@ type statsReply struct {
 	ByModel []statsModel `json:"by_model"`
 	ByKey   []statsKey   `json:"by_key"`
 	ByDay   []statsDay   `json:"by_day"`
+	// Upstream is absent when the egress did not answer.
+	Upstream *statsUpstream `json:"upstream,omitempty"`
 }
 
 func (s *Service) now() time.Time {
@@ -143,6 +145,7 @@ func (s *Service) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply := s.aggregate(days)
+	reply.Upstream = s.upstream(r.Context(), first, last)
 	reply.Period = statsPeriod{Since: first.Format(time.RFC3339), Until: last.AddDate(0, 0, 1).Format(time.RFC3339)}
 	s.log().Info("keys: stats read", "since", reply.Period.Since, "until", reply.Period.Until,
 		"requests", reply.Totals.Requests, "active_keys", reply.Totals.ActiveKeys)

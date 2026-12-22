@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sealedin/gateway/internal/callstats"
 	"github.com/sealedin/gateway/internal/egress"
 	"github.com/sealedin/gateway/internal/egress/upstream"
 )
@@ -122,6 +123,39 @@ func TestMuxRoutesOnlyChatCompletions(t *testing.T) {
 	require.Equal(t, "/v1/chat/completions", up.seen.path)
 	require.False(t, up.seen.stream)
 	require.JSONEq(t, `{"model":"org/m-TEE","messages":[],"max_tokens":1000}`, up.seen.body, "a non-streaming body gets no stream_options")
+}
+
+// Every upstream call is summed for the operator's stats; a request refused before any call is not.
+func TestMuxSumsItsUpstreamCalls(t *testing.T) {
+	stream := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n" +
+		`data: {"choices":[],"usage":{"completion_tokens":7}}` + "\n\ndata: [DONE]\n\n"
+	up := &stubUpstream{call: upstream.Call{Provider: "chutes", Skipped: 1, SlowStarts: 1}}
+	mux := egress.NewMux(up, allowAll, slog.New(slog.DiscardHandler))
+	post := func(body string) {
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)))
+	}
+	up.reply = &upstream.Reply{ContentType: "text/event-stream", Body: io.NopCloser(strings.NewReader(stream))}
+	post(streamBody)
+	up.reply, up.err = nil, &upstream.Error{Status: http.StatusBadGateway}
+	post(plainBody)
+	post(`{"model":"org/not-measured"}`)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, callstats.Route, nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var snapshot callstats.Snapshot
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapshot))
+	require.Len(t, snapshot.Entries, 1)
+	entry := snapshot.Entries[0]
+	require.Equal(t, "m", entry.Model)
+	require.Equal(t, "chutes", entry.Provider)
+	require.Equal(t, int64(2), entry.Calls)
+	require.Equal(t, int64(1), entry.Failed)
+	require.Equal(t, map[string]int64{"200": 1, "502": 1}, entry.Statuses)
+	require.Equal(t, int64(2), entry.FailedOver)
+	require.Equal(t, int64(2), entry.SlowStarts)
+	require.Equal(t, int64(1), entry.FirstToken.Count())
+	require.Equal(t, int64(7), entry.OutputTokens)
 }
 
 // A stream must end with a usage chunk (the gateway meters on it), so the egress asks for one whatever the client sent.

@@ -1,7 +1,10 @@
 package keys_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sealedin/gateway/internal/callstats"
 	"github.com/sealedin/gateway/internal/gateway"
 	"github.com/sealedin/gateway/internal/keys"
 	"github.com/sealedin/gateway/internal/testsupport"
@@ -90,6 +94,59 @@ func TestStatsAggregatesThePeriod(t *testing.T) {
 	require.NotEmpty(t, queries)
 	require.Equal(t, "2026-12-04", queries[0].StartDate, "the default period is the last 7 days")
 	require.Equal(t, "2026-12-11", queries[0].EndDate)
+}
+
+func upstreamEntry(date, model, provider string, calls, failed int64) callstats.Entry {
+	entry := callstats.Entry{Date: date, Model: model, Provider: provider}
+	entry.Calls, entry.Failed, entry.Statuses = calls, failed, map[string]int64{"200": calls - failed, "502": failed}
+	entry.FailedOver, entry.SlowStarts, entry.AttestWaitMS = failed, failed, 10*calls
+	entry.FirstToken = callstats.Timing{Counts: []int64{0, calls}, SumMS: 1500 * calls}
+	entry.UpstreamFirstToken, entry.Total = entry.FirstToken, entry.FirstToken
+	entry.OutputTokens, entry.OutputMS = 50*calls, 1000*calls
+	return entry
+}
+
+// The egress's sums of the period's days are added up by provider and by catalog id; a day outside is left out.
+func TestStatsAddsTheUpstreamCalls(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey, Activity: statsRows()}
+	since := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	var fail error
+	svc := &keys.Service{Gateway: fake.Client(t), Operator: operatorKey, Models: gateway.CatalogModels(), Now: statsNow,
+		Upstream: func(context.Context) (callstats.Snapshot, error) {
+			return callstats.Snapshot{Since: since, BoundsMS: []int64{1000, 2000}, Entries: []callstats.Entry{
+				upstreamEntry("2026-12-10", "class", "chutes", 8, 2),
+				upstreamEntry("2026-12-11", "class", "nearai", 2, 0),
+				upstreamEntry("2026-12-11", "solo", "chutes", 4, 0),
+				upstreamEntry("2026-12-01", "solo", "chutes", 99, 99),
+			}}, fail
+		}}
+	mux := http.NewServeMux()
+	svc.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	status, raw := getStats(t, srv, "")
+	require.Equal(t, http.StatusOK, status, raw)
+	var reply struct {
+		Upstream json.RawMessage `json:"upstream"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &reply))
+	calls := func(name string, n, failed int64, statuses string) string {
+		return fmt.Sprintf(`{"name": %q, "calls": %d, "failed": %d, "failed_over": %d, "slow_starts": %d, "statuses": %s,
+			"first_token_ms_p50": 1500, "first_token_ms_p95": 1950, "upstream_first_token_ms_p50": 1500, "total_ms_p50": 1500,
+			"total_ms_p95": 1950, "output_tokens_per_second": 50, "attest_wait_ms_mean": 10}`, name, n, failed, failed, failed, statuses)
+	}
+	require.JSONEq(t, `{"since": "2026-12-09T08:00:00Z",
+		"totals": `+calls("", 14, 2, `{"200": 12, "502": 2}`)+`,
+		"by_provider": [`+calls("chutes", 12, 2, `{"200": 10, "502": 2}`)+`, `+calls("nearai", 2, 0, `{"200": 2, "502": 0}`)+`],
+		"by_model": [`+calls("class", 10, 2, `{"200": 8, "502": 2}`)+`, `+calls("solo", 4, 0, `{"200": 4, "502": 0}`)+`]}`,
+		string(reply.Upstream))
+
+	fail = errors.New("egress down")
+	status, raw = getStats(t, srv, "")
+	require.Equal(t, http.StatusOK, status, "the usage still goes out")
+	require.NotContains(t, raw, `"upstream"`)
 }
 
 // Nothing of a key but its alias leaves the route, and nothing a client typed.

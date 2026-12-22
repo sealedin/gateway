@@ -3,6 +3,7 @@
 package keys
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sealedin/gateway/internal/callstats"
 	"github.com/sealedin/gateway/internal/httpjson"
 	"github.com/sealedin/gateway/internal/usage"
 )
@@ -56,6 +58,8 @@ type Service struct {
 	Retired  []string // ids sold by an earlier release: with Models, what a key of ours may carry
 	Logger   *slog.Logger
 	Now      func() time.Time // the clock of the stats period; nil means time.Now
+	// Upstream reads the egress's call sums for the stats; nil leaves them out.
+	Upstream func(context.Context) (callstats.Snapshot, error)
 
 	rejected atomic.Int64 // bearer failures since start, logged so a probing client is visible
 	creditMu sync.Mutex   // a credit reads a key's budget, then writes it
