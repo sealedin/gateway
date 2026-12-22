@@ -288,7 +288,7 @@ if [ -n "$fixture_dir" ]; then
   echo "Fixture bundle saved to $fixture_dir"
 fi
 echo "The compose-hash pins the upstream policy too: the gateway config (baked into the measured gateway image)"
-echo "routes only internal/gateway.ConfidentialModels() through the egress, whose measured policy (egress/policy.yaml)"
+echo "routes only router/gateway.ConfidentialModels() through the egress, whose measured policy (egress/policy.yaml)"
 echo "pins the Chutes hosts and the TEE measurements it accepts. The API keys in the sealed env are the operator's only knobs."
 # The operator scripts send a bearer only to the key this run endorsed (curl --pinnedpubkey takes base64 of the hash).
 echo "Pin the endorsed server key before issue-key.sh or usage-report.sh:"

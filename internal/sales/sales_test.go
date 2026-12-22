@@ -21,13 +21,13 @@ import (
 	"github.com/gagliardetto/solana-go"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sealedin/gateway/internal/gateway"
 	"github.com/sealedin/gateway/internal/sales"
 	"github.com/sealedin/gateway/internal/solanarpc"
-	"github.com/sealedin/gateway/internal/testsupport"
-	"github.com/sealedin/gateway/internal/usage"
 	"github.com/sealedin/gateway/internal/x402"
 	"github.com/sealedin/gateway/internal/x402/x402test"
+	"github.com/sealedin/gateway/router/gateway"
+	"github.com/sealedin/gateway/router/testsupport"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 const (

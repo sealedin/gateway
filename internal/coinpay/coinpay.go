@@ -23,8 +23,8 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/sealedin/gateway/internal/httpjson"
-	"github.com/sealedin/gateway/internal/operator"
+	"github.com/sealedin/gateway/router/httpjson"
+	"github.com/sealedin/gateway/router/operator"
 )
 
 const (

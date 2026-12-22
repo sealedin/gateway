@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sealedin/gateway/internal/bonus"
-	"github.com/sealedin/gateway/internal/operator"
+	"github.com/sealedin/gateway/router/operator"
 )
 
 const (

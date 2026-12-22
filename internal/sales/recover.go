@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sealedin/gateway/internal/httpjson"
-	"github.com/sealedin/gateway/internal/usage"
 	"github.com/sealedin/gateway/internal/x402"
+	"github.com/sealedin/gateway/router/httpjson"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 // issueWindow is how long after landing a payment with no key on record still gets one: long enough to outlast an outage,

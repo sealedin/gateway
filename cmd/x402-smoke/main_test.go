@@ -16,12 +16,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sealedin/gateway/internal/gateway"
-	"github.com/sealedin/gateway/internal/httpjson"
 	"github.com/sealedin/gateway/internal/sales"
-	"github.com/sealedin/gateway/internal/testsupport"
 	"github.com/sealedin/gateway/internal/x402"
 	"github.com/sealedin/gateway/internal/x402/x402test"
+	"github.com/sealedin/gateway/router/gateway"
+	"github.com/sealedin/gateway/router/httpjson"
+	"github.com/sealedin/gateway/router/testsupport"
 )
 
 func writeWallet(t *testing.T, key []byte) string {

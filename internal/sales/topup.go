@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sealedin/gateway/internal/httpjson"
-	"github.com/sealedin/gateway/internal/usage"
 	"github.com/sealedin/gateway/internal/x402"
+	"github.com/sealedin/gateway/router/httpjson"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 // The marker a top-up leaves under its transaction's alias, and the list of credits a key keeps in its metadata.

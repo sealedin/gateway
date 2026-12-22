@@ -12,8 +12,8 @@ import (
 	"github.com/gagliardetto/solana-go"
 	"golang.org/x/time/rate"
 
-	"github.com/sealedin/gateway/internal/limits"
 	"github.com/sealedin/gateway/internal/solanarpc"
+	"github.com/sealedin/gateway/router/limits"
 )
 
 const (

@@ -20,11 +20,11 @@ import (
 
 	"github.com/mr-tron/base58"
 
-	"github.com/sealedin/gateway/internal/callstats"
-	"github.com/sealedin/gateway/internal/enclave"
-	"github.com/sealedin/gateway/internal/gateway"
-	"github.com/sealedin/gateway/internal/keys"
-	"github.com/sealedin/gateway/internal/usage"
+	"github.com/sealedin/gateway/router/callstats"
+	"github.com/sealedin/gateway/router/enclave"
+	"github.com/sealedin/gateway/router/gateway"
+	"github.com/sealedin/gateway/router/keys"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 const (

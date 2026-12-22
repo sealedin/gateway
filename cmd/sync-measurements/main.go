@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/sealedin/gateway/internal/measurements"
+	"github.com/sealedin/gateway/router/measurements"
 )
 
 func main() {

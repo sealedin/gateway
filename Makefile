@@ -41,7 +41,7 @@ build-drain:
 build-sync-measurements:
 	go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o $(SYNC_BINARY) ./cmd/sync-measurements
 
-# make maps every failure to 2; CI runs the binary itself to tell the exit codes apart (internal/measurements).
+# make maps every failure to 2; CI runs the binary itself to tell the exit codes apart (router/measurements).
 sync-measurements: build-sync-measurements
 	./$(SYNC_BINARY)
 

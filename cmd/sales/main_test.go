@@ -19,8 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mr-tron/base58"
-	"github.com/sealedin/gateway/internal/gateway"
 	"github.com/sealedin/gateway/internal/x402"
+	"github.com/sealedin/gateway/router/gateway"
 )
 
 const devTreasury = "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4"

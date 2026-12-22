@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "${1:-$(dirname "$0")/..}"
 bad=0
-if grep -qE '^\s*Treasury = TreasuryPlaceholder' internal/gateway/payment.go; then
-  echo "placeholder treasury in internal/gateway/payment.go: set the operator's address and its pin first" >&2; bad=1
+if grep -qE '^\s*Treasury = TreasuryPlaceholder' router/gateway/payment.go; then
+  echo "placeholder treasury in router/gateway/payment.go: set the operator's address and its pin first" >&2; bad=1
 fi
 if grep -qE '^\s*url: https://[^/]*\.invalid/' rpcproxy/policy.yaml; then
   echo "placeholder RPC host in rpcproxy/policy.yaml: set the provider first" >&2; bad=1

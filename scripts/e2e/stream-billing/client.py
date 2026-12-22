@@ -247,7 +247,7 @@ def smuggled(path):
 
 
 def ledger_row(key):
-    """The row as the sales service reads it: by the token's hash, never the key (internal/usage)."""
+    """The row as the sales service reads it: by the token's hash, never the key (router/usage)."""
     status, body = admin("GET", "/key/info?key=" + hashlib.sha256(key.encode()).hexdigest())
     assert status == 200, body
     return body["info"]

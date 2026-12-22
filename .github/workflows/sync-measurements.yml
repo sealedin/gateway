@@ -37,7 +37,7 @@ jobs:
             *) echo "::error::Sync refused: a new MRTD, or the list could not be read. Nothing changed; see the log."; exit 1 ;;
           esac
       # A PR made with this token starts no other workflow, so ci.yml will not check it.
-      - run: go test ./internal/egress/... ./internal/measurements/...
+      - run: go test ./router/egress/... ./router/measurements/...
       # The branch is named after the added values, not the file, whose date moves: a closed PR stays closed.
       - name: Open a pull request
         env:

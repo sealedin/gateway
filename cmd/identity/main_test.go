@@ -24,12 +24,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"github.com/sealedin/gateway/internal/drain"
-	"github.com/sealedin/gateway/internal/enclave"
-	"github.com/sealedin/gateway/internal/gateway"
-	"github.com/sealedin/gateway/internal/keys"
-	"github.com/sealedin/gateway/internal/testvectors"
-	"github.com/sealedin/gateway/internal/usage"
+	"github.com/sealedin/gateway/router/drain"
+	"github.com/sealedin/gateway/router/enclave"
+	"github.com/sealedin/gateway/router/gateway"
+	"github.com/sealedin/gateway/router/keys"
+	"github.com/sealedin/gateway/router/testvectors"
+	"github.com/sealedin/gateway/router/usage"
 )
 
 // demoIdentity is the unattested demo identity; not parallel-safe (env var).
@@ -664,9 +664,9 @@ func TestReleasePinsRefusePlaceholders(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			require.NoError(t, os.MkdirAll(filepath.Join(root, "internal", "gateway"), 0o700))
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "router", "gateway"), 0o700))
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "rpcproxy"), 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(root, "internal", "gateway", "payment.go"), []byte(tc.treasury), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "router", "gateway", "payment.go"), []byte(tc.treasury), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "rpcproxy", "policy.yaml"), []byte(tc.policy), 0o600))
 			cmd := exec.CommandContext(t.Context(), script, root)
 			out, runErr := cmd.CombinedOutput()

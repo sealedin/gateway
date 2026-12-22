@@ -16,8 +16,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/sealedin/gateway/internal/httpjson"
 	"github.com/sealedin/gateway/internal/solanarpc"
+	"github.com/sealedin/gateway/router/httpjson"
 )
 
 const (
