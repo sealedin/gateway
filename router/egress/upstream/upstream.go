@@ -94,6 +94,14 @@ type Provider interface {
 	Invoke(ctx context.Context, model, path string, stream bool, body []byte, call *Call) (*Reply, error)
 }
 
+// Lister is a provider that can tell when its upstream no longer lists a model. A router leaves such a member out of
+// its class, so a fallback that is gone does not cost the member before it its deadline.
+type Lister interface {
+	// Unlisted is true only when the upstream's list was read and does not carry model as a TEE model: a list that
+	// cannot be read says nothing.
+	Unlisted(ctx context.Context, model string) bool
+}
+
 // CompletionTokens reads only the count from a plain reply; one without it logs without it.
 func CompletionTokens(reply []byte) *int {
 	var parsed struct {

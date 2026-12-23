@@ -18,7 +18,11 @@ import (
 // last member has no deadline: a slow answer beats none.
 const FirstTokenDeadline = 5 * time.Second
 
-const firstChunk = 32 << 10
+const (
+	firstChunk = 32 << 10
+	// listCheck bounds the look at the upstreams' lists before a class is served.
+	listCheck = 2 * time.Second
+)
 
 var (
 	errNoRoute      = errors.New("egress: no route for model")
@@ -28,7 +32,8 @@ var (
 )
 
 // Router sends a catalog id to its members in order: the first that answers serves the request. A member is left for
-// the next on any failure that is not the request's own fault, and on a stream that does not start in time.
+// the next on any failure that is not the request's own fault, and on a stream that does not start in time. A member
+// its upstream no longer lists is not tried at all.
 type Router struct {
 	providers map[string]upstream.Provider
 	routes    map[string][]upstream.Member
@@ -59,6 +64,8 @@ func (r *Router) Invoke(ctx context.Context, model, path string, stream bool, bo
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", upstream.ErrUnknownModel, model)
 	}
+	class := len(members) > 1
+	members = r.listed(ctx, model, members)
 	var err error
 	slowStarts := 0
 	for i, member := range members {
@@ -68,7 +75,7 @@ func (r *Router) Invoke(ctx context.Context, model, path string, stream bool, bo
 		reply, err = r.try(ctx, member, path, stream, body, &attempt, !last)
 		*call = attempt
 		if err == nil {
-			if len(members) == 1 {
+			if !class {
 				return reply, nil
 			}
 			if reply.Body, err = renamed(reply.Body, stream, member.Name()); err != nil {
@@ -86,6 +93,28 @@ func (r *Router) Invoke(ctx context.Context, model, path string, stream bool, bo
 			"reason", refusalStatus(err), "err", err)
 	}
 	return nil, err
+}
+
+// listed is the members of a class their upstreams still list, in order. With none left the last member stands for
+// the class, so the refusal the client gets is the upstream's own.
+func (r *Router) listed(ctx context.Context, model string, members []upstream.Member) []upstream.Member {
+	if len(members) == 1 {
+		return members
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, listCheck)
+	defer cancel()
+	live := make([]upstream.Member, 0, len(members))
+	for _, member := range members {
+		if lister, ok := r.providers[member.Provider].(upstream.Lister); ok && lister.Unlisted(checkCtx, member.Model) {
+			r.log.Warn("egress: member not listed by its upstream, left out", "model", model, "member", member.Name())
+			continue
+		}
+		live = append(live, member)
+	}
+	if len(live) == 0 {
+		return members[len(members)-1:]
+	}
+	return live
 }
 
 // try runs one member. With a deadline, the reply's first bytes must arrive in time; they are handed back in front of

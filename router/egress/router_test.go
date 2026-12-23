@@ -158,6 +158,41 @@ func TestRouterLeavesAMemberStuckBeforeItsReply(t *testing.T) {
 	require.Equal(t, upstream.Call{Provider: "b", Model: "backup-id", Skipped: 1, SlowStarts: 1, Instance: "i-backup-id"}, call)
 }
 
+// unlisted is a member whose upstream no longer lists its model.
+type unlisted struct{ member }
+
+func (*unlisted) Unlisted(context.Context, string) bool { return true }
+
+// A fallback its upstream dropped is no fallback: the member before it is waited for like a last one.
+func TestRouterWaitsForAMemberWhoseFallbackIsUnlisted(t *testing.T) {
+	hold := make(chan struct{})
+	cheap, backup := &member{reply: cheapSSE, hold: hold}, &unlisted{member{err: upstream.ErrUnknownModel}}
+	time.AfterFunc(60*time.Millisecond, func() { close(hold) })
+	out, call, err := invoke(t, classRouter(t, cheap, backup, 20*time.Millisecond), classID, true)
+	require.NoError(t, err)
+	require.Contains(t, out, `"model":"a/cheap-id"`, "a class reply still names its member")
+	require.Zero(t, backup.calls)
+	require.Equal(t, upstream.Call{Provider: "a", Model: "cheap-id", Instance: "i-cheap-id"}, call)
+}
+
+func TestRouterPassesOverAnUnlistedFirstMember(t *testing.T) {
+	cheap, backup := &unlisted{member{err: upstream.ErrUnknownModel}}, &member{reply: backupSSE}
+	out, call, err := invoke(t, classRouter(t, cheap, backup, time.Minute), classID, true)
+	require.NoError(t, err)
+	require.Contains(t, out, `"model":"b/backup-id"`)
+	require.Zero(t, cheap.calls)
+	require.Zero(t, call.Skipped, "a member left out was not tried")
+}
+
+// With every member unlisted the last one answers for the class, so the refusal is the upstream's own.
+func TestRouterAsksTheLastMemberWhenNoneIsListed(t *testing.T) {
+	cheap, backup := &unlisted{member{err: upstream.ErrUnknownModel}}, &unlisted{member{err: upstream.ErrUnknownModel}}
+	_, _, err := invoke(t, classRouter(t, cheap, backup, time.Minute), classID, true)
+	require.ErrorIs(t, err, upstream.ErrUnknownModel)
+	require.Zero(t, cheap.calls)
+	require.Equal(t, 1, backup.calls)
+}
+
 func TestRouterWaitsForTheLastMember(t *testing.T) {
 	hold := make(chan struct{})
 	cheap, backup := &member{err: upstream.ErrNoAttestedInstance}, &member{reply: backupSSE, hold: hold}
