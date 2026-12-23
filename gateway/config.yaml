@@ -59,8 +59,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/Qwen/Qwen4-35B-A3B-TEE"
-      input_cost_per_token: 2.9e-8
-      output_cost_per_token: 1.75e-7
+      input_cost_per_token: 3.6e-8
+      output_cost_per_token: 2.2e-7
     model_info:
       max_input_tokens: 1048576
       max_output_tokens: 65536
@@ -68,8 +68,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/google/gemma-4-26B-A4B-it-TEE"
-      input_cost_per_token: 3.2e-8
-      output_cost_per_token: 1.17e-7
+      input_cost_per_token: 4.0e-8
+      output_cost_per_token: 1.46e-7
     model_info:
       max_input_tokens: 262144
       max_output_tokens: 65536
@@ -86,8 +86,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/thinkingmachines/Inkling-2-Mini-TEE"
-      input_cost_per_token: 2.41e-8
-      output_cost_per_token: 9.65e-8
+      input_cost_per_token: 6.0e-8
+      output_cost_per_token: 2.4e-7
     model_info:
       max_input_tokens: 262144
       max_output_tokens: 65536
@@ -127,8 +127,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/qwen3.8-27b"
-      input_cost_per_token: 6.0e-8
-      output_cost_per_token: 1.35e-6
+      input_cost_per_token: 7.5e-8
+      output_cost_per_token: 1.56e-6
     model_info:
       max_input_tokens: 262144
       max_output_tokens: 65536

@@ -113,17 +113,17 @@ func TestCatalogIsTheDecidedOne(t *testing.T) {
 	t.Parallel()
 	type sold struct{ provider, input, output string }
 	want := map[string]sold{
-		"qwen3.8-27b":                                   {gateway.ProviderClass, "0.06", "1.35"},
+		"qwen3.8-27b":                                   {gateway.ProviderClass, "0.075", "1.56"},
 		"qwen3.8-27b-uncensored":                        {gateway.ProviderClass, "0.06", "1.5"},
 		"deepseek-v4.1-flash-uncensored":                {gateway.ProviderClass, "0.35", "1.4"},
 		"chutes/moonshotai/Kimi-K3-TEE":                 {gateway.ProviderChutes, "1.85", "9.5"},
 		"chutes/zai-org/GLM-5.2-TEE":                    {gateway.ProviderChutes, "1.25", "3.95"},
 		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {gateway.ProviderChutes, "0.165", "0.55"},
 		"chutes/coder3101/gemma-4-31B-it-heretic-TEE":   {gateway.ProviderChutes, "0.4", "1.2"},
-		"chutes/Qwen/Qwen4-35B-A3B-TEE":                 {gateway.ProviderChutes, "0.029", "0.175"},
-		"chutes/google/gemma-4-26B-A4B-it-TEE":          {gateway.ProviderChutes, "0.032", "0.117"},
+		"chutes/Qwen/Qwen4-35B-A3B-TEE":                 {gateway.ProviderChutes, "0.036", "0.22"},
+		"chutes/google/gemma-4-26B-A4B-it-TEE":          {gateway.ProviderChutes, "0.04", "0.146"},
 		"chutes/google/gemma-4-31B-turbo-TEE":           {gateway.ProviderChutes, "0.12", "0.37"},
-		"chutes/thinkingmachines/Inkling-2-Mini-TEE":    {gateway.ProviderChutes, "0.0241", "0.0965"},
+		"chutes/thinkingmachines/Inkling-2-Mini-TEE":    {gateway.ProviderChutes, "0.06", "0.24"},
 		"chutes/Amazon-FMR/Ergo-TEE":                    {gateway.ProviderChutes, "0.85", "2.65"},
 		"nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017":   {gateway.ProviderNearAI, "0.3", "1.2"},
 		"nearai/z-ai/glm-5.3-flash":                     {gateway.ProviderNearAI, "0.08", "0.5"},

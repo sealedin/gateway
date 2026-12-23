@@ -13,7 +13,7 @@ import (
 // MarkupPercent is the one markup parameter: chutesList() carries the upstream list, CanonicalModelPrices() applies it.
 const (
 	ChutesListSource = "https://llm.chutes.ai/v1/models"
-	ChutesListAsOf   = "2026-12-14"
+	ChutesListAsOf   = "2026-12-23"
 	MarkupPercent    = 0
 	percent          = 100
 )
@@ -108,7 +108,7 @@ func chutesList() map[string]listed {
 			Price:     Price{InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
 			maxOutput: maxOutputKimi, maxInput: context1M},
 		chutesQwen: {
-			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_250_000},
+			Price:     Price{InputMicroUSDPerMTok: 75_000, OutputMicroUSDPerMTok: 1_560_000},
 			maxOutput: maxOutputQwen, maxInput: context262K},
 		chutesGLMFlashUncensored: {
 			Price:     Price{InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
@@ -123,16 +123,16 @@ func chutesList() map[string]listed {
 			Price:     Price{InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
 			maxOutput: maxOutputGemma, maxInput: context131K},
 		chutesQwen4: {
-			Price:     Price{InputMicroUSDPerMTok: 29_000, OutputMicroUSDPerMTok: 175_000},
+			Price:     Price{InputMicroUSDPerMTok: 36_000, OutputMicroUSDPerMTok: 220_000},
 			maxOutput: maxOutputQwen, maxInput: context1M},
 		chutesGemma26: {
-			Price:     Price{InputMicroUSDPerMTok: 32_000, OutputMicroUSDPerMTok: 117_000},
+			Price:     Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 146_000},
 			maxOutput: maxOutputGemma, maxInput: context262K},
 		chutesGemmaTurbo: {
 			Price:     Price{InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
 			maxOutput: maxOutputGemma, maxInput: context131K},
 		chutesInkling: {
-			Price:     Price{InputMicroUSDPerMTok: 24_100, OutputMicroUSDPerMTok: 96_500},
+			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 240_000},
 			maxOutput: maxOutputInkling, maxInput: context262K},
 		chutesErgo: {
 			Price:     Price{InputMicroUSDPerMTok: 850_000, OutputMicroUSDPerMTok: 2_650_000},

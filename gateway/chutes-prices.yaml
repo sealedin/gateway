@@ -3,7 +3,7 @@
 # price times (100 + markup_percent) over 100, exactly; the list test fails CI when the two drift. Not read at runtime: a
 # record for the recomputation. markup_percent is the one markup parameter, equal to internal/gateway.MarkupPercent; a
 # change to it changes every literal in config.yaml and so the measurement.
-as_of: 2026-12-14
+as_of: 2026-12-23
 source: https://llm.chutes.ai/v1/models
 markup_percent: 0
 # max_output_tokens: max_output_length of the same list on max_output_as_of. The egress clamps requests to it and LiteLLM
@@ -32,13 +32,13 @@ models:
     max_output_tokens: 65536
     max_input_tokens: 131072
   Qwen/Qwen4-35B-A3B-TEE:
-    input_usd_per_mtok: 0.029
-    output_usd_per_mtok: 0.175
+    input_usd_per_mtok: 0.036
+    output_usd_per_mtok: 0.22
     max_output_tokens: 65536
     max_input_tokens: 1048576
   google/gemma-4-26B-A4B-it-TEE:
-    input_usd_per_mtok: 0.032
-    output_usd_per_mtok: 0.117
+    input_usd_per_mtok: 0.04
+    output_usd_per_mtok: 0.146
     max_output_tokens: 65536
     max_input_tokens: 262144
   google/gemma-4-31B-turbo-TEE:
@@ -47,8 +47,8 @@ models:
     max_output_tokens: 65536
     max_input_tokens: 131072
   thinkingmachines/Inkling-2-Mini-TEE:
-    input_usd_per_mtok: 0.0241
-    output_usd_per_mtok: 0.0965
+    input_usd_per_mtok: 0.06
+    output_usd_per_mtok: 0.24
     max_output_tokens: 65536
     max_input_tokens: 262144
   Amazon-FMR/Ergo-TEE:
@@ -58,8 +58,8 @@ models:
     max_input_tokens: 1048576
   # Members of the classes of internal/gateway.Classes(): sold only as their class, never under their own id.
   Qwen/Qwen3.8-27B-TEE:
-    input_usd_per_mtok: 0.06
-    output_usd_per_mtok: 1.25
+    input_usd_per_mtok: 0.075
+    output_usd_per_mtok: 1.56
     max_output_tokens: 65536
     max_input_tokens: 262144
   orcarouter/Qwen3.8-27B-Uncensored-TEE:
@@ -67,6 +67,8 @@ models:
     output_usd_per_mtok: 1.50
     max_output_tokens: 65536
     max_input_tokens: 262144
+  # No longer on the list on as_of (Chutes lists a 1214 snapshot in its place): the price is that of 2026-12-14, kept
+  # until the class names another member. The egress leaves an unlisted member out of its class.
   dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE:
     input_usd_per_mtok: 0.35
     output_usd_per_mtok: 1.40
