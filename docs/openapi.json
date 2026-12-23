@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "SealedIn API",
-    "version": "2026-12-14",
+    "version": "2026-12-23",
     "summary": "One attested endpoint to open-weight LLMs on attested GPUs, OpenAI and Anthropic compatible, paid in USDC on Solana over x402.",
     "description": "Beta: some things may not work as described yet. Docs for agents: https://sealedin.ai/agents.md. One-file procedure: https://sealedin.ai/skill.md. What is verified and what is not: https://sealedin.ai/trust.md. Replies only ever gain fields: read the ones you know and ignore the rest. The limits a route enforces are the limits object of GET /v1/catalog; this file names its fields instead of repeating its numbers.",
     "termsOfService": "https://sealedin.ai/terms",
@@ -106,6 +106,31 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/performance": {
+      "get": {
+        "operationId": "getPerformance",
+        "tags": [
+          "attestation"
+        ],
+        "summary": "Success rate, time to first token and speed per model and upstream. Needs no key",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The figures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Performance"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The egress did not answer; ask again in a minute"
           }
         }
       }
@@ -1709,6 +1734,125 @@
             "type": "boolean"
           }
         }
+      },
+      "PerformanceFigures": {
+        "type": "object",
+        "description": "Figures of one window. A figure is null when fewer than min_calls calls stand behind it. No count is published.",
+        "properties": {
+          "success_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Served calls over all calls but the request's own faults (400, 413, 422) and clients that left, 0 to 1."
+          },
+          "first_token_ms_p50": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Median time of a stream from reaching the egress to the first byte of its reply, in milliseconds: attestation and the class members tried before are included. An estimate from fixed buckets."
+          },
+          "first_token_ms_p95": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The same, 95th percentile."
+          },
+          "output_tokens_per_second": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Output tokens of served streams over the time from their first byte to their end, so the wait for the first token is left out."
+          }
+        },
+        "required": [
+          "success_rate",
+          "first_token_ms_p50",
+          "first_token_ms_p95",
+          "output_tokens_per_second"
+        ]
+      },
+      "Performance": {
+        "type": "object",
+        "description": "Success rate, time to first token and speed of every catalog id and of each upstream behind it, as the egress counted its own calls. The sums live in the egress's memory: a restart, which every release is, starts them anew.",
+        "properties": {
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the egress started counting."
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The current UTC day: the window of the today figures."
+          },
+          "week_from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first UTC day of the week figures: seven UTC days, the current one included."
+          },
+          "min_calls": {
+            "type": "integer",
+            "description": "The fewest calls a figure is published for."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "A catalog id."
+                },
+                "today": {
+                  "$ref": "#/components/schemas/PerformanceFigures"
+                },
+                "week": {
+                  "$ref": "#/components/schemas/PerformanceFigures"
+                },
+                "upstreams": {
+                  "type": "array",
+                  "description": "The upstreams that ended a call for this id in the week, by the same windows. A class has one entry per member that answered or failed last.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string"
+                      },
+                      "today": {
+                        "$ref": "#/components/schemas/PerformanceFigures"
+                      },
+                      "week": {
+                        "$ref": "#/components/schemas/PerformanceFigures"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "today",
+                      "week"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "today",
+                "week",
+                "upstreams"
+              ]
+            }
+          }
+        },
+        "required": [
+          "since",
+          "today",
+          "week_from",
+          "min_calls",
+          "models"
+        ]
       }
     }
   }
