@@ -64,6 +64,7 @@ type Service struct {
 	rejected atomic.Int64 // bearer failures since start, logged so a probing client is visible
 	creditMu sync.Mutex   // a credit reads a key's budget, then writes it
 	syncMu   sync.Mutex   // one pass over the keys at a time
+	perf     performanceCache
 }
 
 // log is the injected logger, or the process default when a caller wired none.
@@ -74,7 +75,7 @@ func (s *Service) log() *slog.Logger {
 	return s.Logger
 }
 
-// Register mounts the routes on mux; all demand the operator bearer.
+// Register mounts the routes on mux; all demand the operator bearer but the public figures of /v1/performance.
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/keys", s.authed(s.issue))
 	mux.HandleFunc("GET /v1/keys/{alias}", s.authed(s.lookup))
@@ -82,6 +83,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/keys/token/{token}/credits", s.authed(s.credit))
 	mux.HandleFunc("POST /v1/keys/models", s.authed(s.syncModels))
 	mux.HandleFunc("GET /v1/stats", s.authed(s.stats))
+	mux.HandleFunc("GET /v1/performance", s.performance)
 }
 
 // authed answers 401 with no body unless the bearer equals the operator key; empty never matches empty.

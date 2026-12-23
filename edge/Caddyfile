@@ -64,13 +64,13 @@
 }
 
 # The site's pages call these routes from their own origin, and nothing else may: the buy page claims a key, and every
-# page reads the signed catalog, the quote and the endorsement, which are public and self-authenticating. x402 buy has
-# no browser caller.
+# page reads the signed catalog, the quote and the endorsement, which are public and self-authenticating, and the
+# public figures of /v1/performance. x402 buy has no browser caller.
 (buyerpage) {
-	@buyerpaths path /v1/keys/claim /v1/catalog /v1/quote /v1/tls
+	@buyerpaths path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance
 	header @buyerpaths Vary Origin
 	@buyerorigin {
-		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls
+		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance
 		header Origin https://sealedin.ai
 	}
 	header @buyerorigin {
@@ -81,7 +81,7 @@
 	}
 	@buyerpreflight {
 		method OPTIONS
-		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls
+		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance
 		header Origin https://sealedin.ai
 	}
 	respond @buyerpreflight 204
@@ -105,6 +105,10 @@
 		reverse_proxy @sales sales:8476
 		@keys path /v1/keys /v1/keys/* /v1/stats
 		reverse_proxy @keys identity:8473
+		# The public figures of the upstreams: no key, and unsigned, so they ride only this site's own certificate and
+		# never the platform-terminated listener.
+		@performance path /v1/performance
+		reverse_proxy @performance identity:8473
 		import public
 		import inference
 		# Anything else: status only, no body, no hint of what exists behind the edge.

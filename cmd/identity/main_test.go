@@ -154,6 +154,7 @@ func TestMeasuredTopologyStaysInSync(t *testing.T) {
 	wantKeys := []caddyRoute{
 		{"sales:8476", []string{"/v1/keys/buy", "/v1/keys/recover", "/v1/keys/claim"}},
 		{"identity:8473", []string{"/v1/keys", "/v1/keys/*", "/v1/stats"}},
+		{"identity:8473", []string{"/v1/performance"}}, // public and unsigned: this site's own certificate only
 	}
 	site := caddyBlock(t, text, "{$EDGE_DOMAIN}")
 	require.Equal(t, wantKeys, caddyRoutes(site))
@@ -753,7 +754,7 @@ func TestEndToEndUsesTheMeasuredImages(t *testing.T) {
 }
 
 // The site's origin may read the public signed payloads and claim a key, and no other route answers a browser of
-// another origin: the three matchers of the CORS block name the same four paths.
+// another origin: the three matchers of the CORS block name the same five paths.
 func TestEdgeAllowsTheSiteOriginOnPublicRoutesOnly(t *testing.T) {
 	t.Parallel()
 	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
@@ -762,7 +763,7 @@ func TestEdgeAllowsTheSiteOriginOnPublicRoutesOnly(t *testing.T) {
 	paths := regexp.MustCompile(`(?m)^\s*(?:@buyerpaths )?path (.+)$`).FindAllStringSubmatch(block, -1)
 	require.Len(t, paths, 3, "the Vary matcher, the origin matcher and the preflight matcher")
 	for _, m := range paths {
-		require.Equal(t, []string{"/v1/keys/claim", "/v1/catalog", "/v1/quote", "/v1/tls"}, strings.Fields(m[1]))
+		require.Equal(t, []string{"/v1/keys/claim", "/v1/catalog", "/v1/quote", "/v1/tls", "/v1/performance"}, strings.Fields(m[1]))
 	}
 	require.Equal(t, 2, strings.Count(block, "header Origin https://sealedin.ai"), "the one allowed origin")
 	require.Contains(t, block, "Access-Control-Allow-Origin https://sealedin.ai")
