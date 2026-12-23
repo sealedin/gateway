@@ -486,11 +486,14 @@ func TestCallLineStatus(t *testing.T) {
 			[]string{"status=429"}, nil},
 		{"no attested instance", plainBody, &stubUpstream{err: upstream.ErrNoAttestedInstance},
 			[]string{"status=no_attested_instance"}, nil},
+		{"a failure its source named", plainBody,
+			&stubUpstream{err: upstream.WithReason(fmt.Errorf("%w: chute c", upstream.ErrNoAttestedInstance), "none_listed")},
+			[]string{"status=no_attested_instance", "reason=none_listed"}, nil},
 		{"unknown upstream model", plainBody, &stubUpstream{err: upstream.ErrUnknownModel}, []string{"status=unknown_model"}, nil},
 		{"not confidential", plainBody, &stubUpstream{err: upstream.ErrNotConfidential}, []string{"status=not_confidential"}, nil},
 		{"gateway gone before the reply", plainBody, &stubUpstream{err: fmt.Errorf("chutes: invoke: %w", context.Canceled)},
 			[]string{"status=client_gone"}, nil},
-		{"other failure", plainBody, &stubUpstream{err: errors.New("boom")}, []string{"status=upstream_error"}, nil},
+		{"other failure", plainBody, &stubUpstream{err: errors.New("boom")}, []string{"status=upstream_error"}, []string{"reason="}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

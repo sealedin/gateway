@@ -56,6 +56,7 @@ type chuteState struct {
 	poolEnd    time.Time
 	lastFailed time.Time
 	lastErr    error
+	lastCheck  string // the check the last rejected instance failed
 }
 
 type poolInstance struct {
@@ -105,7 +106,22 @@ func (a *Attester) Take(ctx context.Context, chuteID string) (Target, error) {
 	if target, ok := a.take(state, chuteID); ok {
 		return target, nil
 	}
-	return Target{}, fmt.Errorf("%w: chute %s", upstream.ErrNoAttestedInstance, chuteID)
+	return Target{}, upstream.WithReason(fmt.Errorf("%w: chute %s", upstream.ErrNoAttestedInstance, chuteID), a.emptyReason(state))
+}
+
+// emptyReason names why a fresh pool gave no target: no instance listed, none that passed (with the check the last
+// one failed), or none with a nonce left.
+func (a *Attester) emptyReason(state *chuteState) string {
+	if len(state.pool) == 0 {
+		return "none_listed"
+	}
+	now := a.now()
+	for _, inst := range state.pool {
+		if a.current(state.verified[inst.id], inst.pubkey, now) {
+			return "no_nonces"
+		}
+	}
+	return "none_verified_" + state.lastCheck
 }
 
 func (a *Attester) state(chuteID string) *chuteState {
@@ -143,7 +159,7 @@ func (a *Attester) current(v *Verified, pubkey string, now time.Time) bool {
 func (a *Attester) refresh(ctx context.Context, state *chuteState, chuteID string) error {
 	body, err := a.get(ctx, instancesURL(a.api, chuteID), a.apiKey)
 	if err != nil {
-		return fmt.Errorf("chutes: instances for %s: %w", chuteID, err)
+		return upstream.WithReason(fmt.Errorf("chutes: instances for %s: %w", chuteID, err), fetchReason("instances", err))
 	}
 	var listed e2eInstances
 	if err = json.Unmarshal(body, &listed); err != nil {
@@ -181,7 +197,7 @@ func (a *Attester) attest(ctx context.Context, state *chuteState, chuteID string
 	}
 	body, err := a.get(ctx, evidenceURL(a.api, chuteID, nonce), a.apiKey)
 	if err != nil {
-		return fmt.Errorf("chutes: evidence for %s: %w", chuteID, err)
+		return upstream.WithReason(fmt.Errorf("chutes: evidence for %s: %w", chuteID, err), fetchReason("evidence", err))
 	}
 	var evidence struct {
 		Evidence []Evidence `json:"evidence"`
@@ -211,6 +227,9 @@ func (a *Attester) attest(ctx context.Context, state *chuteState, chuteID string
 				if refused, named := errors.AsType[*CheckError](verifyErr); named {
 					check = refused.Check
 				}
+				mu.Lock()
+				state.lastCheck = check
+				mu.Unlock()
 				a.log.Warn("chutes: instance rejected", "chute", chuteID, "instance", ev.InstanceID, "check", check, "err", verifyErr)
 				return
 			}

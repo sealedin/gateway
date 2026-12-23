@@ -73,7 +73,7 @@ func handle(w http.ResponseWriter, r *http.Request, up upstream.Provider, models
 	defer line.emit(log, stats) // deferred: a failed reply below leaves by panicking
 	reply, err := up.Invoke(r.Context(), model, r.URL.Path, stream, body, &line.call)
 	if err != nil {
-		line.status = refusalStatus(err)
+		line.status, line.reason = refusalStatus(err), refusalReason(err)
 		status, msg := classify(err)
 		log.Warn("egress: request refused", "model", model, "status", status, "err", err)
 		writeError(w, status, msg)
@@ -109,19 +109,23 @@ type callLine struct {
 	stream bool
 	start  time.Time
 	status string // the upstream's code, or what ended the call
+	reason string // a failure's fixed word, when its source names one
 	call   upstream.Call
 }
 
 func (l *callLine) emit(log *slog.Logger, stats *callstats.Recorder) {
 	end := time.Now()
-	stats.Record(callstats.Call{Model: l.model, Provider: l.call.Provider, Status: l.status, Stream: l.stream,
-		Skipped: l.call.Skipped, SlowStarts: l.call.SlowStarts, Start: l.start, Sent: l.call.Sent,
+	stats.Record(callstats.Call{Model: l.model, Provider: l.call.Provider, Status: l.status, Reason: l.reason,
+		Stream: l.stream, Skipped: l.call.Skipped, SlowStarts: l.call.SlowStarts, Start: l.start, Sent: l.call.Sent,
 		FirstByte: l.call.FirstByte, End: end, AttestWait: l.call.AttestWait, CompletionTokens: l.call.CompletionTokens})
 	attrs := []any{"model", l.model, "provider", l.call.Provider, "upstream_model", l.call.Model, "chute", l.call.Chute,
 		"instance", l.call.Instance, "stream", l.stream, "status", l.status,
 		"attest_wait_ms", l.call.AttestWait.Milliseconds()}
 	if !l.call.Sent.IsZero() && !l.call.FirstByte.IsZero() {
 		attrs = append(attrs, "first_byte_ms", l.call.FirstByte.Sub(l.call.Sent).Milliseconds())
+	}
+	if l.reason != "" {
+		attrs = append(attrs, "reason", l.reason)
 	}
 	attrs = append(attrs, "total_ms", end.Sub(l.start).Milliseconds())
 	if l.call.CompletionTokens != nil {
@@ -147,6 +151,14 @@ func refusalStatus(err error) string {
 	default:
 		return "upstream_error"
 	}
+}
+
+// refusalReason is the word a failure's source gave it, for the log and the stats.
+func refusalReason(err error) string {
+	if errors.Is(err, errEmptyStream) {
+		return "empty_stream"
+	}
+	return upstream.Reason(err)
 }
 
 // classify maps provider errors to a status and a client-safe message; details stay in the log.

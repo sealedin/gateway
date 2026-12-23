@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"time"
 )
 
@@ -18,6 +19,39 @@ var (
 	// ErrNoAttestedInstance is returned when no instance currently passes verification.
 	ErrNoAttestedInstance = errors.New("upstream: no attested instance available")
 )
+
+// reasoned is a failure with the word the operator's stats count it under.
+type reasoned struct {
+	error
+
+	reason string
+}
+
+func (r *reasoned) Unwrap() error { return r.error }
+
+// WithReason names why err happened in one fixed word for the operator's stats: never content, a key or a nonce.
+func WithReason(err error, reason string) error {
+	if err == nil {
+		return nil
+	}
+	return &reasoned{error: err, reason: reason}
+}
+
+// Reason is the word the outermost WithReason gave err, or nothing.
+func Reason(err error) string {
+	if named, ok := errors.AsType[*reasoned](err); ok {
+		return named.reason
+	}
+	return ""
+}
+
+// TransportReason is what, with _timeout when err is a timeout: the reason of a call that got no HTTP answer.
+func TransportReason(what string, err error) string {
+	if timeout, ok := errors.AsType[net.Error](err); errors.Is(err, context.DeadlineExceeded) || (ok && timeout.Timeout()) {
+		return what + "_timeout"
+	}
+	return what
+}
 
 // Reply is a decrypted upstream reply: JSON for a non-streaming request, SSE for a streaming one.
 type Reply struct {

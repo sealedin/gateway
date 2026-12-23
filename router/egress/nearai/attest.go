@@ -25,6 +25,7 @@ const (
 	runtimeEvent   = 0x08000001
 	runtimeRTMR    = 3
 	refreshBackoff = 10 * time.Second
+	attestReason   = "attest" // the stats' word for a model whose attestation did not pass
 	evidenceBudget = 2 * time.Minute
 )
 
@@ -80,7 +81,9 @@ func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, err
 		return state.key, nil
 	}
 	if now.Sub(state.lastFailed) < refreshBackoff {
-		return sdk.E2EEModelKey{}, fmt.Errorf("%w: %s: last check failed: %w", upstream.ErrNoAttestedInstance, model, state.lastErr)
+		return sdk.E2EEModelKey{}, upstream.WithReason(
+			fmt.Errorf("%w: %s: last check failed: %w", upstream.ErrNoAttestedInstance, model, state.lastErr),
+			upstream.TransportReason(attestReason, state.lastErr))
 	}
 	// The check serves every waiter on this model, so the first caller's cancellation must not abort it.
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evidenceBudget)
@@ -89,7 +92,8 @@ func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, err
 	if err != nil {
 		state.key, state.lastFailed, state.lastErr = sdk.E2EEModelKey{}, a.now(), err
 		a.log.Warn("nearai: model rejected", "model", model, "err", err)
-		return sdk.E2EEModelKey{}, fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err)
+		return sdk.E2EEModelKey{}, upstream.WithReason(
+			fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err), upstream.TransportReason(attestReason, err))
 	}
 	state.key, state.verifiedAt = key, a.now()
 	a.log.Info("nearai: model attested", "model", model)
