@@ -376,6 +376,28 @@ func TestCatalogResolve(t *testing.T) {
 	require.Equal(t, int32(2), hits.Load())
 }
 
+// A model the list dropped, or serves outside a TEE, is unlisted; a list that cannot be read says nothing.
+func TestProviderUnlisted(t *testing.T) {
+	down := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"org/model-TEE","chute_id":"c1","confidential_compute":true},`+
+			`{"id":"org/model","chute_id":"c2","confidential_compute":false}]}`)
+	}))
+	defer srv.Close()
+	listed := chutes.NewProvider(srv.URL, "cpk_test", srv.Client(), chutes.NewCatalog(srv.URL, srv.Client()), nil)
+	ctx := context.Background()
+	require.False(t, listed.Unlisted(ctx, "org/model-TEE"))
+	require.True(t, listed.Unlisted(ctx, "org/model"))
+	require.True(t, listed.Unlisted(ctx, "org/renamed-TEE"))
+	down = true
+	unread := chutes.NewProvider(srv.URL, "cpk_test", srv.Client(), chutes.NewCatalog(srv.URL, srv.Client()), nil)
+	require.False(t, unread.Unlisted(ctx, "org/renamed-TEE"))
+}
+
 type stubVerifier struct {
 	accept map[string]bool
 	calls  atomic.Int32

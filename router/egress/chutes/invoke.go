@@ -77,6 +77,12 @@ func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, 
 	return &upstream.Reply{ContentType: "application/json", Body: io.NopCloser(bytes.NewReader(plain))}, nil
 }
 
+// Unlisted implements upstream.Lister over the catalog.
+func (p *Provider) Unlisted(ctx context.Context, model string) bool {
+	_, err := p.catalog.Resolve(ctx, model)
+	return errors.Is(err, upstream.ErrUnknownModel) || errors.Is(err, upstream.ErrNotConfidential)
+}
+
 // send posts the encrypted request to the target and turns any status but 200 into a refusal.
 func (p *Provider) send(ctx context.Context, target Target, path string, stream bool, blob []byte,
 	call *upstream.Call) (*http.Response, error) {
