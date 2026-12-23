@@ -98,7 +98,7 @@ func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, 
 	call.Sent = time.Now()
 	resp, err := p.client.Do(prepared.Request)
 	if err != nil {
-		return nil, fmt.Errorf("nearai: send: %w", err)
+		return nil, upstream.WithReason(fmt.Errorf("nearai: send: %w", err), upstream.TransportReason("send", err))
 	}
 	if !stream {
 		call.FirstByte = time.Now()

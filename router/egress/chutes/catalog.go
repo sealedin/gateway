@@ -89,7 +89,7 @@ func (c *Catalog) snapshot() (map[string]catalogEntry, time.Duration) {
 func (c *Catalog) refresh(ctx context.Context) (map[string]catalogEntry, error) {
 	body, err := get(ctx, c.client, c.base+modelsPath, "")
 	if err != nil {
-		return nil, fmt.Errorf("chutes: catalog: %w", err)
+		return nil, upstream.WithReason(fmt.Errorf("chutes: catalog: %w", err), fetchReason("catalog", err))
 	}
 	var list struct {
 		Data []struct {
@@ -137,7 +137,23 @@ func get(ctx context.Context, client *http.Client, target, apiKey string) ([]byt
 		return nil, fmt.Errorf("GET %s: response exceeds %d bytes", path, maxBody)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
+		return nil, &statusError{path: path, status: resp.StatusCode}
 	}
 	return body, nil
+}
+
+// statusError is an answer of the Chutes API that is not 200.
+type statusError struct {
+	path   string
+	status int
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.path, e.status) }
+
+// fetchReason names a failed read of the Chutes API for the stats: what was read, and the status or the timeout.
+func fetchReason(what string, err error) string {
+	if refused, ok := errors.AsType[*statusError](err); ok {
+		return fmt.Sprintf("%s_http_%d", what, refused.status)
+	}
+	return upstream.TransportReason(what, err)
 }

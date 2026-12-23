@@ -25,6 +25,7 @@ type statsCalls struct {
 	FailedOver              int64            `json:"failed_over"`
 	SlowStarts              int64            `json:"slow_starts"`
 	Statuses                map[string]int64 `json:"statuses"`
+	Reasons                 map[string]int64 `json:"reasons,omitempty"`
 	FirstTokenMSP50         int64            `json:"first_token_ms_p50"`
 	FirstTokenMSP95         int64            `json:"first_token_ms_p95"`
 	UpstreamFirstTokenMSP50 int64            `json:"upstream_first_token_ms_p50"`
@@ -45,7 +46,7 @@ type statsUpstream struct {
 
 func callsOf(name string, sums *callstats.Sums, bounds []int64) statsCalls {
 	out := statsCalls{Name: name, Calls: sums.Calls, Failed: sums.Failed, FailedOver: sums.FailedOver,
-		SlowStarts: sums.SlowStarts, Statuses: sums.Statuses,
+		SlowStarts: sums.SlowStarts, Statuses: sums.Statuses, Reasons: sums.Reasons,
 		FirstTokenMSP50: sums.FirstToken.Quantile(bounds, median), FirstTokenMSP95: sums.FirstToken.Quantile(bounds, percentile),
 		UpstreamFirstTokenMSP50: sums.UpstreamFirstToken.Quantile(bounds, median),
 		TotalMSP50:              sums.Total.Quantile(bounds, median), TotalMSP95: sums.Total.Quantile(bounds, percentile)}

@@ -35,8 +35,9 @@ func TestRecorderSumsByDayModelAndProvider(t *testing.T) {
 	// One that a slow first member handed to the second.
 	r.Record(callstats.Call{Model: "m", Provider: "chutes", Status: callstats.StatusOK, Stream: true, Skipped: 1, SlowStarts: 1,
 		Start: at(1, 0), Sent: at(1, 5000), FirstByte: at(1, 5600), End: at(1, 6600), CompletionTokens: new(200)})
-	r.Record(callstats.Call{Model: "m", Provider: "chutes", Status: "502", Start: at(1, 0), End: at(1, 10)})
-	r.Record(callstats.Call{Model: "m", Provider: "chutes", Status: callstats.StatusClientGone, Start: at(1, 0), End: at(1, 10)})
+	r.Record(callstats.Call{Model: "m", Provider: "chutes", Status: "502", Reason: "send_timeout", Start: at(1, 0), End: at(1, 10)})
+	r.Record(callstats.Call{Model: "m", Provider: "chutes", Status: callstats.StatusClientGone, Reason: "send", Start: at(1, 0),
+		End: at(1, 10)})
 	r.Record(callstats.Call{Model: "m", Provider: "nearai", Status: callstats.StatusOK, Start: at(2, 0), End: at(2, 700)})
 
 	snapshot := r.Snapshot()
@@ -46,6 +47,11 @@ func TestRecorderSumsByDayModelAndProvider(t *testing.T) {
 	require.Equal(t, int64(4), chutes.Calls)
 	require.Equal(t, int64(1), chutes.Failed, "a client that left is no failure")
 	require.Equal(t, map[string]int64{"200": 2, "502": 1, "client_gone": 1}, chutes.Statuses)
+	require.Equal(t, map[string]int64{"send_timeout": 1}, chutes.Reasons, "only a failure has a reason")
+	var sum callstats.Sums
+	sum.Add(chutes.Sums)
+	sum.Add(chutes.Sums)
+	require.Equal(t, map[string]int64{"send_timeout": 2}, sum.Reasons)
 	require.Equal(t, int64(1), chutes.FailedOver)
 	require.Equal(t, int64(1), chutes.SlowStarts)
 	require.Equal(t, int64(2), chutes.FirstToken.Count())

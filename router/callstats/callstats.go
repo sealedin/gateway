@@ -36,6 +36,7 @@ func boundsMS() []int64 {
 type Call struct {
 	Model, Provider  string
 	Status           string // StatusOK, or what ended the call
+	Reason           string // a failure's fixed word, when its source names one
 	Stream           bool
 	Skipped          int // members of the class tried before the one the call ended on
 	SlowStarts       int // those of them left for not starting in time
@@ -117,6 +118,7 @@ type Sums struct {
 	Calls      int64            `json:"calls"`
 	Failed     int64            `json:"failed"`      // every end but StatusOK and StatusClientGone
 	Statuses   map[string]int64 `json:"statuses"`    // calls by how they ended
+	Reasons    map[string]int64 `json:"reasons"`     // failed calls by the word their source gave them, where it gave one
 	FailedOver int64            `json:"failed_over"` // calls that went past the first member of their class
 	SlowStarts int64            `json:"slow_starts"` // members left for not starting a stream in time
 	// FirstToken is a stream's time from its arrival at the egress to the first byte of its reply, attestation and
@@ -139,6 +141,12 @@ func (s *Sums) record(c Call) {
 	s.Statuses[c.Status]++
 	if c.Status != StatusOK && c.Status != StatusClientGone {
 		s.Failed++
+		if c.Reason != "" {
+			if s.Reasons == nil {
+				s.Reasons = map[string]int64{}
+			}
+			s.Reasons[c.Reason]++
+		}
 	}
 	if c.Skipped > 0 {
 		s.FailedOver++
@@ -171,6 +179,12 @@ func (s *Sums) Add(other Sums) {
 	}
 	for status, n := range other.Statuses {
 		s.Statuses[status] += n
+	}
+	for reason, n := range other.Reasons {
+		if s.Reasons == nil {
+			s.Reasons = map[string]int64{}
+		}
+		s.Reasons[reason] += n
 	}
 	s.FailedOver += other.FailedOver
 	s.SlowStarts += other.SlowStarts

@@ -94,7 +94,7 @@ func (p *Provider) send(ctx context.Context, target Target, path string, stream 
 	call.Sent = time.Now()
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("chutes: invoke: %w", err)
+		return nil, upstream.WithReason(fmt.Errorf("chutes: invoke: %w", err), upstream.TransportReason("send", err))
 	}
 	if !stream {
 		call.FirstByte = time.Now()
@@ -102,20 +102,22 @@ func (p *Provider) send(ctx context.Context, target Target, path string, stream 
 	if resp.StatusCode != http.StatusOK {
 		defer func() { _ = resp.Body.Close() }()
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, maxLine))
-		return nil, &upstream.Error{Status: resp.StatusCode, Detail: refusalDetail(detail)}
+		text, reason := refusalDetail(detail)
+		return nil, upstream.WithReason(&upstream.Error{Status: resp.StatusCode, Detail: text}, reason)
 	}
 	return resp, nil
 }
 
-// refusalDetail names the refusals an operator acts on and withholds the rest: an instance may quote the prompt.
-func refusalDetail(raw []byte) string {
+// refusalDetail names the refusals an operator acts on, each with its word for the stats, and withholds the rest: an
+// instance may quote the prompt.
+func refusalDetail(raw []byte) (string, string) {
 	switch {
 	case bytes.Contains(raw, []byte("maximum capacity")):
-		return "instance at maximum capacity"
+		return "instance at maximum capacity", "at_capacity"
 	case bytes.Contains(raw, []byte("already-used nonce")):
-		return "invocation token refused"
+		return "invocation token refused", "nonce_refused"
 	default:
-		return fmt.Sprintf("withheld, %d bytes", len(raw))
+		return fmt.Sprintf("withheld, %d bytes", len(raw)), ""
 	}
 }
 

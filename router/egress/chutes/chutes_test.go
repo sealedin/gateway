@@ -468,12 +468,20 @@ func TestAttesterTake(t *testing.T) {
 	clock = clock.Add(16 * time.Minute)
 	_, err = att.Take(ctx, "chute-1")
 	require.ErrorIs(t, err, upstream.ErrNoAttestedInstance)
+	require.Equal(t, "none_verified_unknown", upstream.Reason(err), "the stats name the check the fleet failed")
+	listed := api.instances
+	api.instances = `{"instances":[],"nonce_expires_in":60}`
+	_, err = att.Take(ctx, "chute-1")
+	require.Equal(t, "none_listed", upstream.Reason(err))
+	api.instances = listed
 	api.failInst = true
 	clock = clock.Add(time.Minute)
 	_, err = att.Take(ctx, "chute-1")
 	require.ErrorContains(t, err, "instances down")
+	require.Equal(t, "instances", upstream.Reason(err))
 	calls := len(api.calls)
 	_, err = att.Take(ctx, "chute-1")
+	require.Equal(t, "instances", upstream.Reason(err), "the calls refused meanwhile carry the reason of the refresh")
 	require.ErrorContains(t, err, "last refresh failed", "a failed refresh is not retried for a moment")
 	require.Len(t, api.calls, calls)
 }
