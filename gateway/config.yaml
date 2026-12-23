@@ -145,7 +145,7 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/deepseek-v4.1-flash-uncensored"
-      input_cost_per_token: 3.5e-7
+      input_cost_per_token: 5.5e-7
       output_cost_per_token: 1.4e-6
     model_info:
       max_input_tokens: 1048576

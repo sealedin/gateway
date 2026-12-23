@@ -114,7 +114,7 @@ func chutesList() map[string]listed {
 			Price:     Price{InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
 			maxOutput: maxOutputGLMFlash, maxInput: context1M},
 		chutesDeepSeekUncensored: {
-			Price:     Price{InputMicroUSDPerMTok: 350_000, OutputMicroUSDPerMTok: 1_400_000},
+			Price:     Price{InputMicroUSDPerMTok: 550_000, OutputMicroUSDPerMTok: 1_400_000},
 			maxOutput: maxOutputDeepSeekV41, maxInput: context1M},
 		chutesQwenUncensored: {
 			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_500_000},

@@ -24,6 +24,14 @@ guests:
     rtmr0: f0f303d15fb7619b87ec60daf0db241e937b30a4e1f2c405b5420f14b27c6e301735094feea9693a33b868d00eeb07f9
     rtmr1: 4ae609807c765916a31d724786ed74bcb97e168a9d937b04936aeef2015c907eba5ac352c6bcd749c246fd62ffb659ec
     rtmr2: bd67ab7554dc27ab03a077bc1447a1a67d0624ff547c4c809a8626f12d6a89712f8ec60e781e99b98208574065d21a71
+# AMD SEV-SNP model enclaves, captured on 2026-12-23 from both enclaves serving
+# deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated. Such a report carries no event log, so nothing names its
+# application or key service: the enclave is pinned whole, by the launch measurement of its report and the hash of the
+# compose it runs. The report itself (AMD's certificate chain, revocation list, the binding of the nonce and the model
+# key) is verified by the NEAR AI SDK, not by a verifier of ours.
+snp_guests:
+  - launch_measurement: 88eb78db63abd0a11b69563da09dd4e9088a73a4c80a6661aae04061c9e7d57f88723640bc6246583c80859f1ff5778e
+    compose_hash: bb15e303803c9c6b075b26ae49527acd86993d3683d8e71ae58378c13eeb7ec9
 # TD attributes (SEPT_VE_DISABLE only, no DEBUG) and XFAM.
 td_attributes: "0000001000000000"
 xfam: e702060000000000

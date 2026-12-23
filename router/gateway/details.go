@@ -47,6 +47,6 @@ func RetiredModels() []string {
 		"chutes/OpenUncensored/Inkling-2-Mini-Uncensored-TEE",
 		"chutes/" + chutesQwen,
 		"chutes/" + chutesQwenUncensored,
-		"chutes/" + chutesDeepSeekUncensored,
+		"chutes/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE", // the snapshot sold then, not the class member of now
 	}
 }
