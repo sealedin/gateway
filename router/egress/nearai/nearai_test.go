@@ -51,6 +51,7 @@ func TestMeasuredPolicyLoads(t *testing.T) {
 	require.Equal(t, 15*time.Minute, p.ReattestInterval)
 	require.Equal(t, []string{appID}, p.AppIDs)
 	require.Len(t, p.Guests, 2)
+	require.Len(t, p.SNPGuests, 1)
 }
 
 func TestPolicyRejects(t *testing.T) {

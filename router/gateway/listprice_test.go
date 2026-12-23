@@ -115,7 +115,7 @@ func TestCatalogIsTheDecidedOne(t *testing.T) {
 	want := map[string]sold{
 		"qwen3.8-27b":                                   {gateway.ProviderClass, "0.075", "1.56"},
 		"qwen3.8-27b-uncensored":                        {gateway.ProviderClass, "0.06", "1.5"},
-		"deepseek-v4.1-flash-uncensored":                {gateway.ProviderClass, "0.35", "1.4"},
+		"deepseek-v4.1-flash-uncensored":                {gateway.ProviderClass, "0.55", "1.4"},
 		"chutes/moonshotai/Kimi-K3-TEE":                 {gateway.ProviderChutes, "1.85", "9.5"},
 		"chutes/zai-org/GLM-5.2-TEE":                    {gateway.ProviderChutes, "1.25", "3.95"},
 		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {gateway.ProviderChutes, "0.165", "0.55"},
@@ -151,8 +151,8 @@ func TestCatalogIsTheDecidedOne(t *testing.T) {
 		{ID: "qwen3.8-27b-uncensored", Members: []gateway.Member{
 			nearAI("Qwen/Qwen3.8-27B-abliterated"), chutes("orcarouter/Qwen3.8-27B-Uncensored-TEE")}},
 		{ID: "deepseek-v4.1-flash-uncensored", Members: []gateway.Member{
-			nearAI("deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"),
-			chutes("dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE")}},
+			nearAI("deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated"),
+			chutes("dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE")}},
 	}, gateway.Classes())
 }
 

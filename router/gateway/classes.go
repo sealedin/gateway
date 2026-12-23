@@ -47,10 +47,10 @@ const (
 	classDeepSeekUncensored   = "deepseek-v4.1-flash-uncensored"
 	chutesQwen                = "Qwen/Qwen3.8-27B-TEE"
 	chutesQwenUncensored      = "orcarouter/Qwen3.8-27B-Uncensored-TEE"
-	chutesDeepSeekUncensored  = "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+	chutesDeepSeekUncensored  = "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE"
 	nearAIQwen                = "Qwen/Qwen3.8-27B"
 	nearAIQwenAbliterated     = "Qwen/Qwen3.8-27B-abliterated"
-	nearAIDeepSeekAbliterated = "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
+	nearAIDeepSeekAbliterated = "deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated"
 	nearAIDeepSeek            = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 	nearAIGLMFlash            = "z-ai/glm-5.3-flash"
 )
@@ -58,7 +58,7 @@ const (
 // NearAIListSource and NearAIListAsOf date the NEAR AI list of gateway/nearai-prices.yaml.
 const (
 	NearAIListSource = "https://cloud-api.near.ai/v1/model/list"
-	NearAIListAsOf   = "2026-12-14"
+	NearAIListAsOf   = "2026-12-23"
 )
 
 // Output limits of the NEAR AI models sold on their own, both set by us below what the list allows: it names none for

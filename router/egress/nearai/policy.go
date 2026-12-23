@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
+	sdk "github.com/nearai/inference-sdk/go"
 	"gopkg.in/yaml.v3"
 
 	"github.com/sealedin/gateway/router/teeverify/nvidia"
@@ -18,8 +20,10 @@ import (
 )
 
 const (
-	appIDSize = 20
-	attrSize  = 8
+	appIDSize       = 20
+	attrSize        = 8
+	snpMeasureSize  = 48
+	composeHashSize = 32
 )
 
 // Policy is the measured NEAR AI policy: the host, how long a verified key is used, and what a model enclave must be.
@@ -31,7 +35,10 @@ type Policy struct {
 	// KeyProviders are the key services an enclave may take its keys from.
 	KeyProviders []string `yaml:"key_providers"`
 	// Guests pin the guest image and the machine shape: firmware, its configuration, kernel and command line.
-	Guests       []Guest       `yaml:"guests"`
+	Guests []Guest `yaml:"guests"`
+	// SNPGuests are the AMD SEV-SNP model enclaves accepted: no event log names their application or key service, so
+	// each is pinned whole, by its launch measurement and the compose it runs.
+	SNPGuests    []SNPGuest    `yaml:"snp_guests"`
 	TDAttributes string        `yaml:"td_attributes"`
 	XFAM         string        `yaml:"xfam"`
 	GPU          nvidia.Policy `yaml:"gpu"`
@@ -43,6 +50,12 @@ type Guest struct {
 	RTMR0 string `yaml:"rtmr0"`
 	RTMR1 string `yaml:"rtmr1"`
 	RTMR2 string `yaml:"rtmr2"`
+}
+
+// SNPGuest is one accepted AMD SEV-SNP enclave: the launch measurement of its report and the hash of its compose, hex.
+type SNPGuest struct {
+	LaunchMeasurement string `yaml:"launch_measurement"`
+	ComposeHash       string `yaml:"compose_hash"`
 }
 
 // LoadPolicy decodes and validates a policy; one that fails here must not start the egress.
@@ -85,7 +98,41 @@ func (p Policy) Validate() error {
 	if slices.Contains(p.KeyProviders, "") {
 		return errors.New("nearai: policy key provider is empty")
 	}
+	if err = p.validateSNP(); err != nil {
+		return err
+	}
 	return p.GPU.Validate()
+}
+
+func (p Policy) validateSNP() error {
+	for _, g := range p.SNPGuests {
+		for value, size := range map[string]int{g.LaunchMeasurement: snpMeasureSize, g.ComposeHash: composeHashSize} {
+			if b, err := hex.DecodeString(value); err != nil || len(b) != size {
+				return fmt.Errorf("nearai: policy snp value %q is not %d hex bytes", value, size)
+			}
+		}
+	}
+	return nil
+}
+
+var errTDXEnvelope = errors.New("nearai: an Intel quote in a dstack envelope is not supported: its event log is not ours to check")
+
+// checkDeployment holds what the SDK verified of a report to the policy. A bare Intel quote went through our quote
+// step, and its event log names the application and the key service. A report in the dstack envelope is accepted
+// only as AMD SEV-SNP, by a pinned launch measurement and compose.
+func (p Policy) checkDeployment(quoted bool, report sdk.Attestation, measured sdk.RuntimeMeasurements) error {
+	if report.DstackAttestation == "" {
+		return p.checkEvents(report.EventLog)
+	}
+	if quoted {
+		return errTDXEnvelope
+	}
+	got := SNPGuest{LaunchMeasurement: strings.ToLower(measured.SNPLaunchMeasurement),
+		ComposeHash: strings.ToLower(measured.ComposeHash)}
+	if got.LaunchMeasurement != "" && got.ComposeHash != "" && slices.Contains(p.SNPGuests, got) {
+		return nil
+	}
+	return fmt.Errorf("nearai: snp guest measurement %q compose %q is not pinned", got.LaunchMeasurement, got.ComposeHash)
 }
 
 // checkQuote holds a verified quote to the pinned guests and attributes.

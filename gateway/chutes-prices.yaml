@@ -67,10 +67,8 @@ models:
     output_usd_per_mtok: 1.50
     max_output_tokens: 65536
     max_input_tokens: 262144
-  # No longer on the list on as_of (Chutes lists a 1214 snapshot in its place): the price is that of 2026-12-14, kept
-  # until the class names another member. The egress leaves an unlisted member out of its class.
-  dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE:
-    input_usd_per_mtok: 0.35
+  dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE:
+    input_usd_per_mtok: 0.55
     output_usd_per_mtok: 1.40
     max_output_tokens: 393216
     max_input_tokens: 1048576

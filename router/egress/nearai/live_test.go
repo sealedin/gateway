@@ -30,6 +30,15 @@ func TestLiveDiscover(t *testing.T) {
 		fetched, err := api.FetchModelAttestations(t.Context(), model, sdk.FetchOptions{SigningAlgo: sdk.Ed25519})
 		require.NoError(t, err, model)
 		for i, a := range fetched.Attestations {
+			if a.DstackAttestation != "" { // AMD SEV-SNP: the SDK verifies the report, and we print what it measured
+				verified, err := sdk.VerifyModelAttestation(t.Context(), a, fetched.ClientBinding, sdk.VerificationOptions{
+					Policy: sdk.AttestationPolicy{AcceptedTCBStatuses: []string{tcbUpToDate}, RequireGPUEvidence: true}})
+				require.NoError(t, err, model)
+				m := verified.Deployment.RuntimeMeasurements
+				fmt.Printf("%s[%d]\n  - launch_measurement: %s\n    compose_hash: %s\n  os_image_hash: %q gpu: %s\n",
+					model, i, m.SNPLaunchMeasurement, m.ComposeHash, m.OSImageHash, verified.GPUEvidence)
+				continue
+			}
 			raw, err := hex.DecodeString(strings.TrimPrefix(a.IntelQuote, "0x"))
 			require.NoError(t, err)
 			report, err := verifier.Verify(t.Context(), raw)

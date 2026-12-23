@@ -121,18 +121,25 @@ func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, 
 	if len(fetched.Attestations) == 0 {
 		return sdk.E2EEModelKey{}, errors.New("nearai: no model report")
 	}
-	options := sdk.VerificationOptions{
-		Policy:        sdk.AttestationPolicy{AcceptedTCBStatuses: []string{tcbUpToDate}, RequireGPUEvidence: true},
-		QuoteVerifier: a.quote,
-		GPUVerifier:   a.gpus,
-	}
 	var key string
 	for i, report := range fetched.Attestations {
+		// quoted says the report's hardware evidence was an Intel quote, which only our quote step accepts; an AMD
+		// SEV-SNP report is verified by the SDK and never reaches it.
+		quoted := false
+		options := sdk.VerificationOptions{
+			Policy: sdk.AttestationPolicy{AcceptedTCBStatuses: []string{tcbUpToDate}, RequireGPUEvidence: true},
+			QuoteVerifier: func(ctx context.Context, encoded string) (sdk.QuoteVerificationResult, error) {
+				quoted = true
+				return a.quote(ctx, encoded)
+			},
+			GPUVerifier: a.gpus,
+		}
 		verified, verifyErr := sdk.VerifyModelAttestation(ctx, report, fetched.ClientBinding, options)
 		if verifyErr != nil {
 			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: %w", i, verifyErr)
 		}
-		if verifyErr = a.policy.checkEvents(report.EventLog); verifyErr != nil {
+		verifyErr = a.policy.checkDeployment(quoted, report, verified.Deployment.RuntimeMeasurements)
+		if verifyErr != nil {
 			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: %w", i, verifyErr)
 		}
 		if verified.SigningPublicKey == "" || (key != "" && verified.SigningPublicKey != key) {
