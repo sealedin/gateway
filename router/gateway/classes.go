@@ -16,18 +16,18 @@ const (
 // the one that answered. A member is sold only as its class, never also under its own id.
 type Class struct {
 	ID      string
-	Members []Member // in the order they are tried: the cheaper list price first
+	Members []Member // in the order they are tried: NEAR AI first
 }
 
 // Classes is the measured classes. Founder decisions of 2026-12-11 and 2026-12-14: a model both upstreams serve in a
-// TEE is sold only as a class, the cheaper member answers first, the other takes over on failure, and the class is
-// priced at the highest list price among its members. Cheaper means the lower output price, which dominates a bill;
-// the input price decides only between equal output prices (the order test holds the lists to it).
+// TEE is sold only as a class, one member answers first, the other takes over on failure, and the class is priced at
+// the highest list price among its members. Founder decision of 2026-12-23: the NEAR AI member answers first whatever
+// the list prices, since it fails far less often (the order test holds the classes to it).
 func Classes() []Class {
 	return []Class{
 		{ID: classQwen, Members: []Member{
-			{Provider: ProviderChutes, Model: chutesQwen},
 			{Provider: ProviderNearAI, Model: nearAIQwen},
+			{Provider: ProviderChutes, Model: chutesQwen},
 		}},
 		{ID: classQwenUncensored, Members: []Member{
 			{Provider: ProviderNearAI, Model: nearAIQwenAbliterated},

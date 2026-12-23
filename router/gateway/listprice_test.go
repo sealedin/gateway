@@ -97,39 +97,13 @@ func measuredList(t *testing.T) listSheet {
 	return sold
 }
 
-// cmp compares two decimal texts.
-func cmp(t *testing.T, a, b string) int {
-	t.Helper()
-	x, okA := new(big.Rat).SetString(a)
-	y, okB := new(big.Rat).SetString(b)
-	require.True(t, okA && okB, "not decimals: %q %q", a, b)
-	return x.Cmp(y)
-}
-
-// The cheaper member answers first. Output dominates a bill, so the lower output price decides, and the input price
-// only where the output prices are equal: no later member of a class undercuts the first by that rule.
-func TestClassMembersRunCheapestFirst(t *testing.T) {
+// The NEAR AI member answers first and Chutes takes over, whatever the list prices (founder decision of 2026-12-23).
+func TestClassMembersRunNearAIFirst(t *testing.T) {
 	t.Parallel()
-	var chutes, nearai listSheet
-	decodeYAML(t, "chutes-prices.yaml", &chutes)
-	decodeYAML(t, "nearai-prices.yaml", &nearai)
-	lists := map[string]listSheet{gateway.ProviderChutes: chutes, gateway.ProviderNearAI: nearai}
-	listedOf := func(member gateway.Member) listEntry {
-		entry, ok := lists[member.Provider].Models[member.Model]
-		require.True(t, ok, "%s is not on the %s list", member.Model, member.Provider)
-		return entry
-	}
 	for _, class := range gateway.Classes() {
-		require.GreaterOrEqual(t, len(class.Members), 2, class.ID)
-		first := listedOf(class.Members[0])
-		for _, member := range class.Members[1:] {
-			next := listedOf(member)
-			if output := cmp(t, first.Output, next.Output); output != 0 {
-				require.Negative(t, output, "%s: %s has the lower output price", class.ID, member.Model)
-				continue
-			}
-			require.LessOrEqual(t, cmp(t, first.Input, next.Input), 0, "%s: %s has the lower input price", class.ID, member.Model)
-		}
+		require.Len(t, class.Members, 2, class.ID)
+		require.Equal(t, gateway.ProviderNearAI, class.Members[0].Provider, class.ID)
+		require.Equal(t, gateway.ProviderChutes, class.Members[1].Provider, class.ID)
 		require.Equal(t, class.Members, gateway.Routes()[class.ID])
 	}
 }
@@ -173,7 +147,7 @@ func TestCatalogIsTheDecidedOne(t *testing.T) {
 		return gateway.Member{Provider: gateway.ProviderNearAI, Model: model}
 	}
 	require.Equal(t, []gateway.Class{
-		{ID: "qwen3.8-27b", Members: []gateway.Member{chutes("Qwen/Qwen3.8-27B-TEE"), nearAI("Qwen/Qwen3.8-27B")}},
+		{ID: "qwen3.8-27b", Members: []gateway.Member{nearAI("Qwen/Qwen3.8-27B"), chutes("Qwen/Qwen3.8-27B-TEE")}},
 		{ID: "qwen3.8-27b-uncensored", Members: []gateway.Member{
 			nearAI("Qwen/Qwen3.8-27B-abliterated"), chutes("orcarouter/Qwen3.8-27B-Uncensored-TEE")}},
 		{ID: "deepseek-v4.1-flash-uncensored", Members: []gateway.Member{

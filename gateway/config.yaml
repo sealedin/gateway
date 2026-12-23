@@ -121,7 +121,7 @@ model_list:
       max_input_tokens: 1048576
       max_output_tokens: 131072
   # Classes: a model both upstreams serve is sold only here, under one id (internal/gateway.Classes()). The egress
-  # tries the members in order, cheaper first, and the reply names the one that answered. The price is the highest list
+  # tries the members in order, NEAR AI first, and the reply names the one that answered. The price is the highest list
   # price among the members plus the markup; the output limit is the lowest.
   - model_name: "qwen3.8-27b"
     litellm_params:
