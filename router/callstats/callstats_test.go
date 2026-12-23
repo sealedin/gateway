@@ -84,6 +84,21 @@ func TestQuantileIsLinearInsideABucket(t *testing.T) {
 	require.Equal(t, int64(0), (&callstats.Timing{}).Quantile(bounds, 0.5))
 }
 
+func TestAddKeepsTimingsAfterSumsWithoutAny(t *testing.T) {
+	t.Parallel()
+	r := callstats.NewRecorder(at(1, 0))
+	r.Record(callstats.Call{Model: "failed", Provider: "p", Status: "502", Start: at(1, 0), End: at(1, 10)})
+	r.Record(callstats.Call{Model: "served", Provider: "p", Status: callstats.StatusOK, Stream: true, Start: at(1, 0),
+		Sent: at(1, 100), FirstByte: at(1, 400), End: at(1, 2400)})
+	snapshot := r.Snapshot()
+
+	var total callstats.Sums
+	total.Add(find(t, snapshot, "2026-12-01", "failed", "p").Sums)
+	total.Add(find(t, snapshot, "2026-12-01", "served", "p").Sums)
+	require.Equal(t, int64(1), total.FirstToken.Count(), "sums without a timing must not hide the timings added after them")
+	require.Equal(t, int64(1), total.Total.Count())
+}
+
 func TestFetchReadsWhatTheHandlerServes(t *testing.T) {
 	t.Parallel()
 	r := callstats.NewRecorder(at(1, 0))

@@ -71,11 +71,12 @@ func (t *Timing) observe(d time.Duration) {
 }
 
 func (t *Timing) add(other Timing) {
-	if t.Counts == nil {
-		t.Counts = make([]int64, len(other.Counts))
+	// A timing that counted nothing has no buckets: it must not fix the length of the sum.
+	if len(t.Counts) < len(other.Counts) {
+		t.Counts = append(t.Counts, make([]int64, len(other.Counts)-len(t.Counts))...)
 	}
-	for i := range min(len(t.Counts), len(other.Counts)) {
-		t.Counts[i] += other.Counts[i]
+	for i, n := range other.Counts {
+		t.Counts[i] += n
 	}
 	t.SumMS += other.SumMS
 }
