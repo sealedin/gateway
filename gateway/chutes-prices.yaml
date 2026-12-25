@@ -3,7 +3,7 @@
 # price times (100 + markup_percent) over 100, exactly; the list test fails CI when the two drift. Not read at runtime: a
 # record for the recomputation. markup_percent is the one markup parameter, equal to internal/gateway.MarkupPercent; a
 # change to it changes every literal in config.yaml and so the measurement.
-as_of: 2026-12-23
+as_of: 2026-12-25
 source: https://llm.chutes.ai/v1/models
 markup_percent: 0
 # max_output_tokens: max_output_length of the same list on max_output_as_of. The egress clamps requests to it and LiteLLM
@@ -12,13 +12,13 @@ markup_percent: 0
 max_output_as_of: 2026-12-14
 models:
   zai-org/GLM-5.2-TEE:
-    input_usd_per_mtok: 1.25
-    output_usd_per_mtok: 3.95
+    input_usd_per_mtok: 1.35
+    output_usd_per_mtok: 4.25
     max_output_tokens: 65535
     max_input_tokens: 1048576
   moonshotai/Kimi-K3-TEE:
-    input_usd_per_mtok: 1.85
-    output_usd_per_mtok: 9.50
+    input_usd_per_mtok: 2.30
+    output_usd_per_mtok: 12.00
     max_output_tokens: 65535
     max_input_tokens: 1048576
   dealignai/GLM-5.3-Flash-UNCENSORED-TEE:
@@ -63,8 +63,8 @@ models:
     max_output_tokens: 65536
     max_input_tokens: 262144
   orcarouter/Qwen3.8-27B-Uncensored-TEE:
-    input_usd_per_mtok: 0.06
-    output_usd_per_mtok: 1.50
+    input_usd_per_mtok: 0.10
+    output_usd_per_mtok: 2.00
     max_output_tokens: 65536
     max_input_tokens: 262144
   dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE:

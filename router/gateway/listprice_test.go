@@ -114,10 +114,10 @@ func TestCatalogIsTheDecidedOne(t *testing.T) {
 	type sold struct{ provider, input, output string }
 	want := map[string]sold{
 		"qwen3.8-27b":                                   {gateway.ProviderClass, "0.075", "1.56"},
-		"qwen3.8-27b-uncensored":                        {gateway.ProviderClass, "0.06", "1.5"},
+		"qwen3.8-27b-uncensored":                        {gateway.ProviderClass, "0.1", "2"},
 		"deepseek-v4.1-flash-uncensored":                {gateway.ProviderClass, "0.55", "1.4"},
-		"chutes/moonshotai/Kimi-K3-TEE":                 {gateway.ProviderChutes, "1.85", "9.5"},
-		"chutes/zai-org/GLM-5.2-TEE":                    {gateway.ProviderChutes, "1.25", "3.95"},
+		"chutes/moonshotai/Kimi-K3-TEE":                 {gateway.ProviderChutes, "2.3", "12"},
+		"chutes/zai-org/GLM-5.2-TEE":                    {gateway.ProviderChutes, "1.35", "4.25"},
 		"chutes/dealignai/GLM-5.3-Flash-UNCENSORED-TEE": {gateway.ProviderChutes, "0.165", "0.55"},
 		"chutes/coder3101/gemma-4-31B-it-heretic-TEE":   {gateway.ProviderChutes, "0.4", "1.2"},
 		"chutes/Qwen/Qwen4-35B-A3B-TEE":                 {gateway.ProviderChutes, "0.036", "0.22"},
