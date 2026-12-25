@@ -13,7 +13,7 @@ import (
 // MarkupPercent is the one markup parameter: chutesList() carries the upstream list, CanonicalModelPrices() applies it.
 const (
 	ChutesListSource = "https://llm.chutes.ai/v1/models"
-	ChutesListAsOf   = "2026-12-23"
+	ChutesListAsOf   = "2026-12-25"
 	MarkupPercent    = 0
 	percent          = 100
 )
@@ -102,10 +102,10 @@ func microUSDPerMTok(costPerToken string) (uint64, error) {
 func chutesList() map[string]listed {
 	return map[string]listed{
 		chutesGLM: {
-			Price:     Price{InputMicroUSDPerMTok: 1_250_000, OutputMicroUSDPerMTok: 3_950_000},
+			Price:     Price{InputMicroUSDPerMTok: 1_350_000, OutputMicroUSDPerMTok: 4_250_000},
 			maxOutput: maxOutputGLM, maxInput: context1M},
 		chutesKimi: {
-			Price:     Price{InputMicroUSDPerMTok: 1_850_000, OutputMicroUSDPerMTok: 9_500_000},
+			Price:     Price{InputMicroUSDPerMTok: 2_300_000, OutputMicroUSDPerMTok: 12_000_000},
 			maxOutput: maxOutputKimi, maxInput: context1M},
 		chutesQwen: {
 			Price:     Price{InputMicroUSDPerMTok: 75_000, OutputMicroUSDPerMTok: 1_560_000},
@@ -117,7 +117,7 @@ func chutesList() map[string]listed {
 			Price:     Price{InputMicroUSDPerMTok: 550_000, OutputMicroUSDPerMTok: 1_400_000},
 			maxOutput: maxOutputDeepSeekV41, maxInput: context1M},
 		chutesQwenUncensored: {
-			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 1_500_000},
+			Price:     Price{InputMicroUSDPerMTok: 100_000, OutputMicroUSDPerMTok: 2_000_000},
 			maxOutput: maxOutputQwen, maxInput: context262K},
 		chutesGemmaHeretic: {
 			Price:     Price{InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
