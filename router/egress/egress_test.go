@@ -39,7 +39,7 @@ func TestLoadMeasuredPolicy(t *testing.T) {
 	require.Equal(t, "https://api.chutes.ai", p.Hosts.API)
 	require.Equal(t, "https://llm.chutes.ai", p.Hosts.Catalog)
 	require.Len(t, p.Upstream.TDX.MRTD, 1)
-	require.Len(t, p.Upstream.TDX.Images, 4)
+	require.Len(t, p.Upstream.TDX.Images, 7)
 	require.ElementsMatch(t, []string{"HOPPER", "BLACKWELL"}, p.Upstream.GPU.Archs)
 }
 
