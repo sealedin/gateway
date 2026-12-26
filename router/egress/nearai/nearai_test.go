@@ -50,7 +50,7 @@ func TestMeasuredPolicyLoads(t *testing.T) {
 	p := measuredPolicy(t)
 	require.Equal(t, "https://cloud-api.near.ai", p.API)
 	require.Equal(t, []string{appID}, p.AppIDs)
-	require.Len(t, p.Guests, 2)
+	require.Len(t, p.Guests, 3)
 	require.Len(t, p.SNPGuests, 1)
 }
 
