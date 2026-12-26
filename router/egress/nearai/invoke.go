@@ -59,21 +59,6 @@ func (b *boundedEvents) Read(p []byte) (int, error) {
 
 func (b *boundedEvents) Close() error { return b.body.Close() }
 
-// suspecting reports a stream that broke for a reason other than the client leaving.
-type suspecting struct {
-	io.ReadCloser
-
-	failed func()
-}
-
-func (s *suspecting) Read(p []byte) (int, error) {
-	n, err := s.ReadCloser.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
-		s.failed()
-	}
-	return n, err
-}
-
 var errPath = errors.New("nearai: only chat completions are served")
 
 // Provider routes OpenAI-compatible requests to NEAR AI model enclaves, encrypted to the attested model key.
@@ -131,9 +116,7 @@ func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, 
 		return nil, p.refused(model, resp)
 	}
 	if stream {
-		events := prepared.DecryptSSE(&boundedEvents{body: resp.Body})
-		return &upstream.Reply{ContentType: "text/event-stream",
-			Body: &suspecting{ReadCloser: events, failed: func() { p.attester.Suspect(model) }}}, nil
+		return &upstream.Reply{ContentType: "text/event-stream", Body: prepared.DecryptSSE(&boundedEvents{body: resp.Body})}, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	wire, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))

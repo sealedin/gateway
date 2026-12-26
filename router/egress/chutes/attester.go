@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -17,7 +18,6 @@ const (
 	verifyWorkers    = 8                // each verification is a DCAP check plus an NRAS round trip
 	nonceSafety      = 5 * time.Second  // nonces this close to expiry are discarded
 	nonceTTLFallback = 55 * time.Second // when the API omits nonce_expires_in (documented as 60)
-	refreshBackoff   = 10 * time.Second
 	// rejectTTL is how long a rejected instance is left alone: its rejection may be a passing fault of a verifier's
 	// collateral, and asking for its evidence on every refresh is what the API rate-limits.
 	rejectTTL = 30 * time.Minute
@@ -50,23 +50,20 @@ type Attester struct {
 	verifier InstanceVerifier
 	now      func() time.Time
 	log      *slog.Logger
-
-	mu     sync.Mutex
-	chutes map[string]*chuteState
+	chutes   upstream.States[chuteState]
 }
 
 type getter func(ctx context.Context, url, apiKey string) ([]byte, error)
 
 type chuteState struct {
 	mu            sync.Mutex
+	refresh       upstream.Refresh
 	verified      map[string]*Verified
 	rejected      map[string]rejection
 	evidenceRetry time.Time // no evidence read before this
 	evidenceErr   error     // why
 	pool          []poolInstance
 	poolEnd       time.Time
-	lastFailed    time.Time
-	lastErr       error
 	lastCheck     string // the check the last rejected instance failed
 }
 
@@ -94,26 +91,20 @@ type e2eInstances struct {
 // NewAttester returns an attester for the Chutes API at api.
 func NewAttester(api, apiKey string, client *http.Client, verifier InstanceVerifier, log *slog.Logger) *Attester {
 	get := func(ctx context.Context, url, apiKey string) ([]byte, error) { return get(ctx, client, url, apiKey) }
-	return &Attester{api: api, apiKey: apiKey, get: get, verifier: verifier, now: time.Now, log: log,
-		chutes: map[string]*chuteState{}}
+	return &Attester{api: api, apiKey: apiKey, get: get, verifier: verifier, now: time.Now, log: log}
 }
 
 // Take returns a verified instance of chuteID with a single-use nonce; it fails closed.
 func (a *Attester) Take(ctx context.Context, chuteID string) (Target, error) {
-	state := a.state(chuteID)
+	state := a.chutes.Get(chuteID)
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if target, ok := a.take(state, chuteID); ok {
 		return target, nil
 	}
-	if a.now().Sub(state.lastFailed) < refreshBackoff {
-		return Target{}, fmt.Errorf("%w: chute %s: last refresh failed: %w", upstream.ErrNoAttestedInstance, chuteID, state.lastErr)
-	}
-	// The refresh serves every waiter on this chute, so the first caller's cancellation must not abort it.
-	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evidenceBudget)
-	defer cancel()
-	if err := a.refresh(refreshCtx, state, chuteID); err != nil {
-		state.lastFailed, state.lastErr = a.now(), err
+	err := state.refresh.Run(ctx, a.now, evidenceBudget, "chute "+chuteID,
+		func(ctx context.Context) error { return a.refresh(ctx, state, chuteID) })
+	if err != nil {
 		return Target{}, err
 	}
 	if target, ok := a.take(state, chuteID); ok {
@@ -134,17 +125,6 @@ func (a *Attester) emptyReason(state *chuteState) string {
 		}
 	}
 	return "none_verified_" + state.lastCheck
-}
-
-func (a *Attester) state(chuteID string) *chuteState {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	state, ok := a.chutes[chuteID]
-	if !ok {
-		state = &chuteState{verified: map[string]*Verified{}, rejected: map[string]rejection{}}
-		a.chutes[chuteID] = state
-	}
-	return state
 }
 
 func (a *Attester) take(state *chuteState, chuteID string) (Target, bool) {
@@ -200,7 +180,12 @@ func (a *Attester) refresh(ctx context.Context, state *chuteState, chuteID strin
 			stale[inst.InstanceID] = inst.Pubkey
 		}
 	}
-	forget(state, present)
+	// The verdicts on instances the chute no longer lists are dropped, so the memory follows the fleet.
+	if state.verified == nil {
+		state.verified, state.rejected = map[string]*Verified{}, map[string]rejection{}
+	}
+	maps.DeleteFunc(state.verified, func(id string, _ *Verified) bool { return !present[id] })
+	maps.DeleteFunc(state.rejected, func(id string, _ rejection) bool { return !present[id] })
 	if len(stale) > 0 {
 		if err = a.attest(ctx, state, chuteID, stale); err != nil {
 			if !servable {
@@ -211,20 +196,6 @@ func (a *Attester) refresh(ctx context.Context, state *chuteState, chuteID strin
 	}
 	state.pool, state.poolEnd = pool, now.Add(ttl-nonceSafety)
 	return nil
-}
-
-// forget drops the verdicts on instances the chute no longer lists, so the memory follows the fleet.
-func forget(state *chuteState, present map[string]bool) {
-	for id := range state.verified {
-		if !present[id] {
-			delete(state.verified, id)
-		}
-	}
-	for id := range state.rejected {
-		if !present[id] {
-			delete(state.rejected, id)
-		}
-	}
 }
 
 // attest reads the chute's evidence once for the stale instances and records a verdict on each. It fails only when the

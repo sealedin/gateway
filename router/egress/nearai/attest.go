@@ -24,7 +24,6 @@ const (
 	// runtimeEvent is the dstack event type whose digest is recomputed from its payload; no other payload is authenticated.
 	runtimeEvent   = 0x08000001
 	runtimeRTMR    = 3
-	refreshBackoff = 10 * time.Second
 	attestReason   = "attest" // the stats' word for a model whose attestation did not pass
 	evidenceBudget = 2 * time.Minute
 	// recheckAfter is how old a verdict must be for a failed request to have the model attested again, so a run of
@@ -58,57 +57,47 @@ type Attester struct {
 	policy Policy
 	now    func() time.Time
 	log    *slog.Logger
-
-	mu     sync.Mutex
-	models map[string]*modelState
+	models upstream.States[modelState]
 }
 
 type modelState struct {
 	mu         sync.Mutex
+	refresh    upstream.Refresh
 	key        sdk.E2EEModelKey
 	verifiedAt time.Time
-	lastFailed time.Time
-	lastErr    error
 }
 
 // NewAttester returns an attester that reads reports through api and holds them to policy.
 func NewAttester(api reports, quotes QuoteVerifier, gpu GPUVerifier, policy Policy, log *slog.Logger) *Attester {
-	return &Attester{api: api, tdx: quotes, gpu: gpu, policy: policy, now: time.Now, log: log, models: map[string]*modelState{}}
+	return &Attester{api: api, tdx: quotes, gpu: gpu, policy: policy, now: time.Now, log: log}
 }
 
 // Key returns the model key to encrypt a request to; it fails closed.
 func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, error) {
-	state := a.state(model)
+	state := a.models.Get(model)
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	now := a.now()
 	if state.key.PublicKey != "" {
 		return state.key, nil
 	}
-	if now.Sub(state.lastFailed) < refreshBackoff {
-		return sdk.E2EEModelKey{}, upstream.WithReason(
-			fmt.Errorf("%w: %s: last check failed: %w", upstream.ErrNoAttestedInstance, model, state.lastErr),
-			upstream.TransportReason(attestReason, state.lastErr))
-	}
-	// The check serves every waiter on this model, so the first caller's cancellation must not abort it.
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evidenceBudget)
-	defer cancel()
-	key, err := a.verify(checkCtx, model)
-	if err != nil {
-		state.key, state.lastFailed, state.lastErr = sdk.E2EEModelKey{}, a.now(), err
-		a.log.Warn("nearai: model rejected", "model", model, "err", err)
-		return sdk.E2EEModelKey{}, upstream.WithReason(
-			fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err), upstream.TransportReason(attestReason, err))
-	}
-	state.key, state.verifiedAt = key, a.now()
-	a.log.Info("nearai: model attested", "model", model)
-	return key, nil
+	err := state.refresh.Run(ctx, a.now, evidenceBudget, model, func(ctx context.Context) error {
+		key, err := a.verify(ctx, model)
+		if err != nil {
+			a.log.Warn("nearai: model rejected", "model", model, "err", err)
+			return upstream.WithReason(
+				fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err), upstream.TransportReason(attestReason, err))
+		}
+		state.key, state.verifiedAt = key, a.now()
+		a.log.Info("nearai: model attested", "model", model)
+		return nil
+	})
+	return state.key, err
 }
 
 // Suspect forgets the model's key after a request encrypted to it failed, so the next request attests the model
 // again. A verdict younger than recheckAfter is kept, and so is one a running check is about to replace.
 func (a *Attester) Suspect(model string) {
-	state := a.state(model)
+	state := a.models.Get(model)
 	if !state.mu.TryLock() {
 		return
 	}
@@ -117,17 +106,6 @@ func (a *Attester) Suspect(model string) {
 		state.key = sdk.E2EEModelKey{}
 		a.log.Info("nearai: model to be attested again after a failed request", "model", model)
 	}
-}
-
-func (a *Attester) state(model string) *modelState {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	state, ok := a.models[model]
-	if !ok {
-		state = &modelState{}
-		a.models[model] = state
-	}
-	return state
 }
 
 // verify requires every report of the model to pass and to vouch for one key: the gateway may send a request encrypted

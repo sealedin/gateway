@@ -288,7 +288,7 @@ func TestAttesterBacksOffAfterAFailure(t *testing.T) {
 	_, err := a.Key(t.Context(), model)
 	require.Error(t, err)
 	_, err = a.Key(t.Context(), model)
-	require.ErrorContains(t, err, "last check failed")
+	require.ErrorContains(t, err, "last refresh failed")
 	require.Equal(t, 1, w.fetches)
 }
 
