@@ -404,10 +404,14 @@ type stubVerifier struct {
 	fault  error // the verifier's own failure, whatever the instance
 	calls  atomic.Int32
 	now    func() time.Time
+	listed map[string]chutes.Listed // what each instance was last verified against
 }
 
 func (s *stubVerifier) Verify(_ context.Context, ev chutes.Evidence, _ string, listed chutes.Listed) (*chutes.Verified, error) {
 	pubkey := listed.Pubkey
+	if s.listed != nil {
+		s.listed[ev.InstanceID] = listed
+	}
 	s.calls.Add(1)
 	if s.fault != nil {
 		return nil, s.fault
@@ -453,18 +457,20 @@ func newAttester(t *testing.T, api *fakeAPI, verifier chutes.InstanceVerifier, n
 
 func TestAttesterTake(t *testing.T) {
 	api := &fakeAPI{
-		instances: `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA","nonces":["n1","n2"]},` +
+		instances: `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA","config_id":"cfgA","nonces":["n1","n2"]},` +
 			`{"instance_id":"b","e2e_pubkey":"pkB","nonces":["n3"]}],"nonce_expires_in":60}`,
 		evidence: `{"evidence":[{"instance_id":"a","quote":"q"},{"instance_id":"b","quote":"q"},{"instance_id":"zombie"}]}`,
 	}
 	clock := captureTime()
 	now := func() time.Time { return clock }
-	verifier := &stubVerifier{accept: map[string]bool{"a": true}, now: now}
+	verifier := &stubVerifier{accept: map[string]bool{"a": true}, now: now, listed: map[string]chutes.Listed{}}
 	att := newAttester(t, api, verifier, now)
 	ctx := context.Background()
 
 	first, err := att.Take(ctx, "chute-1")
 	require.NoError(t, err)
+	require.Equal(t, map[string]chutes.Listed{"a": {ChuteID: "chute-1", Pubkey: "pkA", ConfigID: "cfgA"},
+		"b": {ChuteID: "chute-1", Pubkey: "pkB"}}, verifier.listed, "verified against what the instance list says")
 	require.Equal(t, chutes.Target{ChuteID: "chute-1", InstanceID: "a", Pubkey: "pkA", Nonce: "n1"}, first)
 	require.Equal(t, int32(2), verifier.calls.Load(), "both listed instances verified once; the unlisted one never")
 	require.Len(t, api.calls, 2)
