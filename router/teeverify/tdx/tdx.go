@@ -184,6 +184,8 @@ type Image struct {
 	RTMR1 string `yaml:"rtmr1"`
 	RTMR2 string `yaml:"rtmr2"`
 	RTMR3 string `yaml:"rtmr3"`
+	// Workload says the image binds the workload it runs into the quote's report data, with a layout of its own.
+	Workload bool `yaml:"workload,omitempty"`
 }
 
 // Validate rejects a policy that could never pin anything.
@@ -256,13 +258,19 @@ func (p Policy) Check(r *Report) error {
 }
 
 func (p Policy) imagePinned(r *Report) bool {
+	_, pinned := p.Image(r)
+	return pinned
+}
+
+// Image is the pinned guest image the report's RTMR1-3 name: what the hardware signed about the build that runs.
+func (p Policy) Image(r *Report) (Image, bool) {
 	for _, img := range p.Images {
 		if contains([]string{img.RTMR1}, r.RTMR[1][:]) && contains([]string{img.RTMR2}, r.RTMR[2][:]) &&
 			contains([]string{img.RTMR3}, r.RTMR[3][:]) {
-			return true
+			return img, true
 		}
 	}
-	return false
+	return Image{}, false
 }
 
 func contains(list []string, value []byte) bool {

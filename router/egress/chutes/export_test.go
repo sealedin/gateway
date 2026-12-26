@@ -45,6 +45,11 @@ func (v *Verifier) CheckGPUs(ctx context.Context, ev Evidence, nonce [nonceByteL
 	return v.checkGPUs(ctx, ev, nonce)
 }
 
+// Bound exposes what REPORT_DATA[0:32] must be, for the recorded workload vector, which lacks the E2EE key.
+func Bound(n [nonceByteLen]byte, bindsWorkload bool, ev Evidence, listed Listed) ([nonceByteLen]byte, error) {
+	return bound(n, bindsWorkload, ev, listed)
+}
+
 // StatusError is the Chutes API answering status, naming retryAfter as the time to come back.
 func StatusError(status int, retryAfter time.Duration) error {
 	return &statusError{path: "/test", status: status, retryAfter: retryAfter}

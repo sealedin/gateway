@@ -38,7 +38,7 @@ type Target struct {
 
 // InstanceVerifier is the per-instance check; *Verifier in production, a stub in attester tests.
 type InstanceVerifier interface {
-	Verify(ctx context.Context, ev Evidence, nonceHex, pubkeyB64 string) (*Verified, error)
+	Verify(ctx context.Context, ev Evidence, nonceHex string, listed Listed) (*Verified, error)
 }
 
 // Attester keeps per chute the nonce pool and the verdict on each listed instance's E2EE key. A key is attested once:
@@ -84,6 +84,7 @@ type e2eInstances struct {
 	Instances []struct {
 		InstanceID string   `json:"instance_id"`
 		Pubkey     string   `json:"e2e_pubkey"`
+		ConfigID   string   `json:"config_id"`
 		Nonces     []string `json:"nonces"`
 	} `json:"instances"`
 	NonceExpiresIn int `json:"nonce_expires_in"`
@@ -164,7 +165,7 @@ func (a *Attester) refresh(ctx context.Context, state *chuteState, chuteID strin
 	}
 	now := a.now()
 	pool := make([]poolInstance, 0, len(listed.Instances))
-	stale := map[string]string{}
+	stale := map[string]Listed{}
 	servable := false
 	present := make(map[string]bool, len(listed.Instances))
 	for _, inst := range listed.Instances {
@@ -178,7 +179,7 @@ func (a *Attester) refresh(ctx context.Context, state *chuteState, chuteID strin
 		case current(state.verified[inst.InstanceID], inst.Pubkey):
 			servable = true
 		case !known || refused.pubkey != inst.Pubkey || now.Sub(refused.at) >= rejectTTL:
-			stale[inst.InstanceID] = inst.Pubkey
+			stale[inst.InstanceID] = Listed{ChuteID: chuteID, Pubkey: inst.Pubkey, ConfigID: inst.ConfigID}
 		}
 	}
 	// The verdicts on instances the chute no longer lists are dropped, so the memory follows the fleet.
@@ -201,7 +202,7 @@ func (a *Attester) refresh(ctx context.Context, state *chuteState, chuteID strin
 
 // attest reads the chute's evidence once for the stale instances and records a verdict on each. It fails only when the
 // evidence could not be read, and then leaves the API alone for a while.
-func (a *Attester) attest(ctx context.Context, state *chuteState, chuteID string, stale map[string]string) error {
+func (a *Attester) attest(ctx context.Context, state *chuteState, chuteID string, stale map[string]Listed) error {
 	if a.now().Before(state.evidenceRetry) {
 		return upstream.WithReason(fmt.Errorf("%w: chute %s: evidence read not retried yet: %w",
 			upstream.ErrNoAttestedInstance, chuteID, state.evidenceErr), upstream.Reason(state.evidenceErr))
@@ -218,7 +219,7 @@ func (a *Attester) attest(ctx context.Context, state *chuteState, chuteID string
 	return err
 }
 
-func (a *Attester) readEvidence(ctx context.Context, state *chuteState, chuteID string, stale map[string]string) error {
+func (a *Attester) readEvidence(ctx context.Context, state *chuteState, chuteID string, stale map[string]Listed) error {
 	nonce, err := NewNonce()
 	if err != nil {
 		return err
@@ -239,7 +240,7 @@ func (a *Attester) readEvidence(ctx context.Context, state *chuteState, chuteID 
 
 // verifyStale records a verdict on every stale instance: verified, or rejected with the check that refused it.
 func (a *Attester) verifyStale(ctx context.Context, state *chuteState, chuteID, nonce string, evidence []Evidence,
-	stale map[string]string) {
+	stale map[string]Listed) {
 	var work []Evidence
 	shown := map[string]bool{}
 	for _, ev := range evidence {
@@ -249,10 +250,10 @@ func (a *Attester) verifyStale(ctx context.Context, state *chuteState, chuteID, 
 		}
 	}
 	now := a.now()
-	for id, pubkey := range stale {
+	for id, listed := range stale {
 		delete(state.verified, id)
 		if !shown[id] {
-			state.rejected[id], state.lastCheck = rejection{pubkey: pubkey, at: now}, checkNoEvidence
+			state.rejected[id], state.lastCheck = rejection{pubkey: listed.Pubkey, at: now}, checkNoEvidence
 			a.log.Warn("chutes: instance rejected", "chute", chuteID, "instance", id, "check", checkNoEvidence)
 		}
 	}
@@ -275,7 +276,7 @@ func (a *Attester) verifyStale(ctx context.Context, state *chuteState, chuteID, 
 				state.lastCheck = check
 				// A check that could not be made says nothing about the instance: it is tried again on the next refresh.
 				if _, unreached := errors.AsType[net.Error](verifyErr); !unreached && ctx.Err() == nil {
-					state.rejected[ev.InstanceID] = rejection{pubkey: stale[ev.InstanceID], at: now}
+					state.rejected[ev.InstanceID] = rejection{pubkey: stale[ev.InstanceID].Pubkey, at: now}
 				}
 				mu.Unlock()
 				a.log.Warn("chutes: instance rejected", "chute", chuteID, "instance", ev.InstanceID, "check", check, "err", verifyErr)

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sealedin/gateway/router/teeverify/nvidia"
@@ -44,6 +45,24 @@ type Evidence struct {
 	Certificate  string            `json:"certificate"`
 	Signature    string            `json:"signature"`
 	AttestedBody string            `json:"attested_body"`
+	// From guest image 1.6.0: the workload the quote binds and the evidence strings exactly as it binds them.
+	Workload            *Workload `json:"workload"`
+	GPUEvidenceRaw      string    `json:"gpu_evidence_raw"`
+	NVSwitchEvidenceRaw string    `json:"nvswitch_evidence_raw"`
+}
+
+// Workload is what a quote of guest image 1.6.0 or later says about the pod it was issued to.
+type Workload struct {
+	ImageDigest string `json:"image_digest"`
+	ChuteID     string `json:"chute_id"`
+	ConfigID    string `json:"config_id"`
+}
+
+// Listed is what the instance list says of the instance an evidence entry is verified for.
+type Listed struct {
+	ChuteID  string
+	Pubkey   string
+	ConfigID string // the launch config; empty when the list names none
 }
 
 // Verified is an instance whose evidence passed every check at VerifiedAt, with the E2EE key that evidence is bound to.
@@ -95,9 +114,10 @@ func (v *Verifier) now() time.Time {
 	return v.Now()
 }
 
-// Verify checks the proxy signature over attested_body (our nonce), DCAP plus policy, the TLS key and
-// SHA256(nonce || pubkey) bindings in REPORT_DATA, then every GPU locally and through NRAS.
-func (v *Verifier) Verify(ctx context.Context, ev Evidence, nonceHex, pubkeyB64 string) (*Verified, error) {
+// Verify checks the proxy signature over attested_body (our nonce), DCAP plus policy, the TLS key binding and the
+// binding of our nonce and the listed E2EE key in REPORT_DATA, with the workload where the image binds one, then
+// every GPU locally and through NRAS.
+func (v *Verifier) Verify(ctx context.Context, ev Evidence, nonceHex string, listed Listed) (*Verified, error) {
 	cert, err := v.checkSignature(ev, nonceHex)
 	if err != nil {
 		return nil, err
@@ -117,16 +137,61 @@ func (v *Verifier) Verify(ctx context.Context, ev Evidence, nonceHex, pubkeyB64 
 	if subtle.ConstantTimeCompare(spki[:], report.ReportData[nonceByteLen:]) != 1 {
 		return nil, failed("tls_key_binding", fmt.Errorf("%w: REPORT_DATA[32:64] is not the hash of the signing certificate's key", ErrBinding))
 	}
-	var gpuNonce [nonceByteLen]byte
-	copy(gpuNonce[:], report.ReportData[:nonceByteLen])
-	want := sha256.Sum256([]byte(nonceHex + pubkeyB64))
-	if subtle.ConstantTimeCompare(want[:], gpuNonce[:]) != 1 {
-		return nil, failed("e2e_key_binding", fmt.Errorf("%w: REPORT_DATA[0:32] is not SHA256(nonce || e2e_pubkey)", ErrBinding))
+	// n binds our nonce to the listed key. It is the GPU evidence's nonce on every image, and the whole of
+	// REPORT_DATA[0:32] on an image that binds no workload.
+	n := sha256.Sum256([]byte(nonceHex + listed.Pubkey))
+	image, _ := v.Policy.TDX.Image(report)
+	want, err := bound(n, image.Workload, ev, listed)
+	if err != nil {
+		return nil, failed("workload", err)
 	}
-	if _, err = v.checkGPUs(ctx, ev, gpuNonce); err != nil {
+	if subtle.ConstantTimeCompare(want[:], report.ReportData[:nonceByteLen]) != 1 {
+		return nil, failed("e2e_key_binding", fmt.Errorf("%w: REPORT_DATA[0:32] does not bind this nonce and E2EE key", ErrBinding))
+	}
+	if _, err = v.checkGPUs(ctx, ev, n); err != nil {
 		return nil, failed("gpu", err)
 	}
-	return &Verified{InstanceID: ev.InstanceID, Pubkey: pubkeyB64, VerifiedAt: v.now()}, nil
+	return &Verified{InstanceID: ev.InstanceID, Pubkey: listed.Pubkey, VerifiedAt: v.now()}, nil
+}
+
+// bound is what REPORT_DATA[0:32] must be. An image before 1.6.0 binds n alone and must come without a workload. A
+// later one binds SHA256(n || image digest || SHA256(chute id) || SHA256(config id) || SHA256(gpu_evidence_raw) ||
+// SHA256(nvswitch_evidence_raw)) over raw bytes, and its workload must be the chute asked for, started with the launch
+// config the instance list names. Which layout applies comes from the image the quote's measurements matched, which
+// the hardware signed, never from what the evidence entry carries.
+func bound(n [sha256.Size]byte, bindsWorkload bool, ev Evidence, listed Listed) ([sha256.Size]byte, error) {
+	if !bindsWorkload {
+		if ev.Workload != nil {
+			return n, fmt.Errorf("%w: a workload on a guest image that binds none", ErrBinding)
+		}
+		return n, nil
+	}
+	w := ev.Workload
+	switch {
+	case w == nil:
+		return n, fmt.Errorf("%w: no workload on a guest image that binds one", ErrBinding)
+	case w.ChuteID != listed.ChuteID:
+		return n, fmt.Errorf("%w: the quote is for another chute", ErrBinding)
+	case listed.ConfigID == "" || w.ConfigID != listed.ConfigID:
+		return n, fmt.Errorf("%w: the quote is for another launch config than the one listed for the instance", ErrBinding)
+	}
+	digest, err := hex.DecodeString(strings.TrimPrefix(w.ImageDigest, "sha256:"))
+	if err != nil || len(digest) != sha256.Size {
+		return n, fmt.Errorf("%w: the workload's image digest is not a sha256 digest", ErrBinding)
+	}
+	// The GPUs verified are the unsigned gpu_evidence, so it must be the string the quote binds.
+	var gpus []nvidia.Evidence
+	if err = json.Unmarshal([]byte(ev.GPUEvidenceRaw), &gpus); err != nil || !slices.Equal(gpus, ev.GPUEvidence) {
+		return n, fmt.Errorf("%w: gpu evidence differs from the string the quote binds", ErrBinding)
+	}
+	sum := sha256.New()
+	sum.Write(n[:])
+	sum.Write(digest)
+	for _, part := range []string{w.ChuteID, w.ConfigID, ev.GPUEvidenceRaw, ev.NVSwitchEvidenceRaw} {
+		hashed := sha256.Sum256([]byte(part))
+		sum.Write(hashed[:])
+	}
+	return [sha256.Size]byte(sum.Sum(nil)), nil
 }
 
 // checkSignature verifies the proxy's RSA PKCS1v15 signature over attested_body, which must carry our nonce and evidence.

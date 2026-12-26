@@ -137,7 +137,7 @@ func TestVerifyFixturesPassUpToKeyBinding(t *testing.T) {
 			var ok atomic.Int32
 			ok.Store(http.StatusOK)
 			f := loadFixture(t, name)
-			_, err := fixtureVerifier(t, name, &ok).Verify(context.Background(), f.Evidence, f.Nonce, "unknown-key")
+			_, err := fixtureVerifier(t, name, &ok).Verify(context.Background(), f.Evidence, f.Nonce, chutes.Listed{Pubkey: "unknown-key"})
 			require.ErrorIs(t, err, chutes.ErrBinding)
 			require.ErrorContains(t, err, "REPORT_DATA[0:32]")
 		})
@@ -220,7 +220,7 @@ func TestVerifyRejects(t *testing.T) {
 			}
 			ev := good
 			tt.mutate(&ev)
-			_, err := v.Verify(context.Background(), ev, tt.nonce, "unknown-key")
+			_, err := v.Verify(context.Background(), ev, tt.nonce, chutes.Listed{Pubkey: "unknown-key"})
 			require.ErrorContains(t, err, tt.wantErr)
 			var failed *chutes.CheckError
 			require.ErrorAs(t, err, &failed)
@@ -234,7 +234,8 @@ func TestRejectionNamesNoReceivedNonce(t *testing.T) {
 	f := loadFixture(t, "blackwell")
 	var ok atomic.Int32
 	ok.Store(http.StatusOK)
-	_, err := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), f.Evidence, strings.Repeat("00", 32), "unknown-key")
+	_, err := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), f.Evidence, strings.Repeat("00", 32),
+		chutes.Listed{Pubkey: "unknown-key"})
 	require.ErrorContains(t, err, "attested_body nonce")
 	require.NotContains(t, err.Error(), f.Nonce)
 }
@@ -255,7 +256,7 @@ func TestRejectedInstanceEntryNamesTheCheck(t *testing.T) {
 
 type rejectingVerifier struct{}
 
-func (rejectingVerifier) Verify(context.Context, chutes.Evidence, string, string) (*chutes.Verified, error) {
+func (rejectingVerifier) Verify(context.Context, chutes.Evidence, string, chutes.Listed) (*chutes.Verified, error) {
 	return nil, &chutes.CheckError{Check: "dcap", Err: errors.New("collateral expired")}
 }
 
@@ -265,7 +266,7 @@ func TestVerifyNamesTheLaterChecks(t *testing.T) {
 	require.NoError(t, err)
 	check := func(t *testing.T, v *chutes.Verifier, pubkey, want string) {
 		t.Helper()
-		_, verifyErr := v.Verify(context.Background(), f.Evidence, f.Nonce, pubkey)
+		_, verifyErr := v.Verify(context.Background(), f.Evidence, f.Nonce, chutes.Listed{Pubkey: pubkey})
 		var failed *chutes.CheckError
 		require.ErrorAs(t, verifyErr, &failed)
 		require.Equal(t, want, failed.Check)
@@ -293,7 +294,7 @@ func TestVerifyNamesAMalformedQuote(t *testing.T) {
 	ev = signedBody(t, ev, map[string]string{"quote": ev.Quote})
 	var ok atomic.Int32
 	ok.Store(http.StatusOK)
-	_, err := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), ev, f.Nonce, "k")
+	_, err := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), ev, f.Nonce, chutes.Listed{Pubkey: "k"})
 	var failedCheck *chutes.CheckError
 	require.ErrorAs(t, err, &failedCheck)
 	require.Equal(t, "quote_format", failedCheck.Check)
@@ -405,7 +406,8 @@ type stubVerifier struct {
 	now    func() time.Time
 }
 
-func (s *stubVerifier) Verify(_ context.Context, ev chutes.Evidence, _, pubkey string) (*chutes.Verified, error) {
+func (s *stubVerifier) Verify(_ context.Context, ev chutes.Evidence, _ string, listed chutes.Listed) (*chutes.Verified, error) {
+	pubkey := listed.Pubkey
 	s.calls.Add(1)
 	if s.fault != nil {
 		return nil, s.fault
@@ -664,7 +666,7 @@ func TestVerifySignedQuoteField(t *testing.T) {
 			var ok atomic.Int32
 			ok.Store(http.StatusOK)
 			_, err := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), signedBody(t, f.Evidence, tt.fields),
-				f.Nonce, "unknown-key")
+				f.Nonce, chutes.Listed{Pubkey: "unknown-key"})
 			require.ErrorIs(t, err, chutes.ErrBinding)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
@@ -679,7 +681,7 @@ func TestVerifyRejectsUnsignedGPUEvidence(t *testing.T) {
 	ev := f.Evidence
 	ev.GPUEvidence = append([]nvidia.Evidence(nil), f.Evidence.GPUEvidence...)
 	ev.GPUEvidence[0].Arch = "HOPPER"
-	_, err := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), ev, f.Nonce, "unknown-key")
+	_, err := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), ev, f.Nonce, chutes.Listed{Pubkey: "unknown-key"})
 	require.ErrorIs(t, err, chutes.ErrBinding)
 	require.ErrorContains(t, err, "gpu evidence differs")
 	var failedCheck *chutes.CheckError
@@ -717,7 +719,7 @@ func TestVerifySignedGPUEvidenceField(t *testing.T) {
 			var ok atomic.Int32
 			ok.Store(http.StatusOK)
 			ev := resignedBody(t, f.Evidence, []string{"nvtrust_evidence", "gpu_evidence"}, tt.fields)
-			_, verifyErr := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), ev, f.Nonce, "unknown-key")
+			_, verifyErr := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), ev, f.Nonce, chutes.Listed{Pubkey: "unknown-key"})
 			require.ErrorIs(t, verifyErr, chutes.ErrBinding)
 			require.ErrorContains(t, verifyErr, tt.wantErr)
 		})
@@ -750,7 +752,7 @@ func TestVerifyAcceptsBoundInstance(t *testing.T) {
 	gpu := &stubGPU{}
 	v := &chutes.Verifier{TDX: stubQuote{report}, GPU: gpu, Policy: measuredPolicy(t), Now: captureTime}
 
-	verified, err := v.Verify(context.Background(), f.Evidence, f.Nonce, pubkey)
+	verified, err := v.Verify(context.Background(), f.Evidence, f.Nonce, chutes.Listed{Pubkey: pubkey})
 	require.NoError(t, err)
 	require.Equal(t, f.Evidence.InstanceID, verified.InstanceID)
 	require.Equal(t, pubkey, verified.Pubkey)
@@ -759,10 +761,10 @@ func TestVerifyAcceptsBoundInstance(t *testing.T) {
 	require.Equal(t, want, gpu.nonce, "the GPU nonce is REPORT_DATA[0:32]")
 
 	// The same report with the real (unknown) key hash is refused, as is a policy that does not pin this TD.
-	_, err = v.Verify(context.Background(), f.Evidence, f.Nonce, "other-key")
+	_, err = v.Verify(context.Background(), f.Evidence, f.Nonce, chutes.Listed{Pubkey: "other-key"})
 	require.ErrorIs(t, err, chutes.ErrBinding)
 	v.Policy.TDX.MRTD = []string{strings.Repeat("00", 48)}
-	_, err = v.Verify(context.Background(), f.Evidence, f.Nonce, pubkey)
+	_, err = v.Verify(context.Background(), f.Evidence, f.Nonce, chutes.Listed{Pubkey: pubkey})
 	require.ErrorIs(t, err, tdx.ErrUnpinnedMeasurement)
 }
 
@@ -781,11 +783,83 @@ func TestVerifyRecordedQuoteFieldSample(t *testing.T) {
 	gpu := &stubGPU{}
 	v := &chutes.Verifier{TDX: stubQuote{report}, GPU: gpu, Policy: measuredPolicy(t), Now: captureTime}
 
-	verified, err := v.Verify(context.Background(), f.Evidence, f.Nonce, f.E2EPubkey)
+	verified, err := v.Verify(context.Background(), f.Evidence, f.Nonce, chutes.Listed{Pubkey: f.E2EPubkey})
 	require.NoError(t, err)
 	require.Equal(t, f.Evidence.InstanceID, verified.InstanceID)
 	require.Equal(t, f.E2EPubkey, verified.Pubkey)
 	require.Equal(t, int32(1), gpu.calls.Load())
+}
+
+// A real instance on guest image 1.6.1: its quote binds the workload and the evidence strings next to the nonce and key.
+func TestVerifyBindsTheWorkload(t *testing.T) {
+	f := loadFixture(t, "workload")
+	recorded, err := tdx.Parse(mustDecode(t, f.Evidence.Quote))
+	require.NoError(t, err)
+	listed := chutes.Listed{ChuteID: f.ChuteID, Pubkey: "test-e2e-key", ConfigID: f.Evidence.Workload.ConfigID}
+
+	// The recorded vector: the GPU evidence's requester nonce is SHA256(nonce || e2e_pubkey) of the key served then.
+	var n [32]byte
+	copy(n[:], mustDecode(t, f.Evidence.GPUEvidence[0].Evidence)[4:36])
+	got, err := chutes.Bound(n, true, f.Evidence, listed)
+	require.NoError(t, err)
+	require.Equal(t, recorded.ReportData[:32], got[:], "the layout reproduces the recorded REPORT_DATA[0:32]")
+
+	// The accepting path, with the report bound to a test key in the same layout.
+	n = sha256.Sum256([]byte(f.Nonce + listed.Pubkey))
+	verify := func(ev chutes.Evidence, listed chutes.Listed, policy chutes.Policy) (*stubGPU, error) {
+		report := *recorded
+		want, _ := chutes.Bound(n, true, f.Evidence, chutes.Listed{ChuteID: f.ChuteID, ConfigID: f.Evidence.Workload.ConfigID})
+		copy(report.ReportData[:32], want[:])
+		gpu := &stubGPU{}
+		v := &chutes.Verifier{TDX: stubQuote{&report}, GPU: gpu, Policy: policy, Now: captureTime}
+		_, verifyErr := v.Verify(context.Background(), ev, f.Nonce, listed)
+		return gpu, verifyErr
+	}
+	gpu, err := verify(f.Evidence, listed, measuredPolicy(t))
+	require.NoError(t, err)
+	require.Equal(t, n, gpu.nonce, "the GPU nonce stays SHA256(nonce || e2e_pubkey)")
+
+	with := func(change func(*chutes.Evidence)) chutes.Evidence {
+		ev := f.Evidence
+		change(&ev)
+		return ev
+	}
+	unflagged := measuredPolicy(t)
+	for i := range unflagged.TDX.Images {
+		unflagged.TDX.Images[i].Workload = false
+	}
+	tests := []struct {
+		name    string
+		ev      chutes.Evidence
+		listed  chutes.Listed
+		policy  chutes.Policy
+		wantErr string
+	}{
+		{"another key", f.Evidence, chutes.Listed{ChuteID: f.ChuteID, Pubkey: "other-key", ConfigID: listed.ConfigID},
+			measuredPolicy(t), "REPORT_DATA[0:32]"},
+		{"another chute", f.Evidence, chutes.Listed{ChuteID: "other", Pubkey: listed.Pubkey, ConfigID: listed.ConfigID},
+			measuredPolicy(t), "another chute"},
+		{"another launch config", f.Evidence, chutes.Listed{ChuteID: f.ChuteID, Pubkey: listed.Pubkey, ConfigID: "other"},
+			measuredPolicy(t), "another launch config"},
+		{"no launch config listed", f.Evidence, chutes.Listed{ChuteID: f.ChuteID, Pubkey: listed.Pubkey},
+			measuredPolicy(t), "another launch config"},
+		{"no workload", with(func(ev *chutes.Evidence) { ev.Workload = nil }), listed, measuredPolicy(t), "no workload"},
+		{"another image digest", with(func(ev *chutes.Evidence) {
+			ev.Workload = &chutes.Workload{ImageDigest: "sha256:" + strings.Repeat("00", 32), ChuteID: f.ChuteID, ConfigID: listed.ConfigID}
+		}), listed, measuredPolicy(t), "REPORT_DATA[0:32]"},
+		{"gpu evidence not the bound string", with(func(ev *chutes.Evidence) { ev.GPUEvidenceRaw = "[]" }), listed,
+			measuredPolicy(t), "gpu evidence differs"},
+		{"other nvswitch evidence", with(func(ev *chutes.Evidence) { ev.NVSwitchEvidenceRaw = "[1]" }), listed,
+			measuredPolicy(t), "REPORT_DATA[0:32]"},
+		{"workload on an image that binds none", f.Evidence, listed, unflagged, "binds none"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, verifyErr := verify(tt.ev, tt.listed, tt.policy)
+			require.ErrorIs(t, verifyErr, chutes.ErrBinding)
+			require.ErrorContains(t, verifyErr, tt.wantErr)
+		})
+	}
 }
 
 // A failed refresh keeps serving known models within the grace period; unknown models and a cold cache still fail.

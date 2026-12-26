@@ -146,6 +146,8 @@ func TestSyncRefuses(t *testing.T) {
 			measurements.ExitError, hex96("98")},
 		{"new image", http.StatusOK, listOf(entry("1.6.0", "next build", "11", "22", "b1")),
 			measurements.ExitNewImage, `1.6.0 "next build"`},
+		{"pinned image, not flagged as binding the workload", http.StatusOK,
+			listOf(entry("1.6.0", "unflagged", "11", "22", knownImage)), measurements.ExitNewImage, "workload true"},
 		{"known rtmr1, other rtmr2 and rtmr3", http.StatusOK, listOf(mixedImage()), measurements.ExitNewImage, `1.6.0 "mixed"`},
 		{"new image and new mrtd", http.StatusOK, mustJSON(t, []measurements.Entry{
 			entry("1.6.0", "next build", "11", "22", "b1"), entry("1.5.0", "odd firmware", "98", "22", knownImage)}),
