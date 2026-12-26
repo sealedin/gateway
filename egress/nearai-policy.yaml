@@ -22,6 +22,12 @@ guests:
     rtmr0: f0f303d15fb7619b87ec60daf0db241e937b30a4e1f2c405b5420f14b27c6e301735094feea9693a33b868d00eeb07f9
     rtmr1: 4ae609807c765916a31d724786ed74bcb97e168a9d937b04936aeef2015c907eba5ac352c6bcd749c246fd62ffb659ec
     rtmr2: bd67ab7554dc27ab03a077bc1447a1a67d0624ff547c4c809a8626f12d6a89712f8ec60e781e99b98208574065d21a71
+  # The first build on another machine shape, captured on 2026-12-26 from one of the five enclaves serving
+  # z-ai/glm-5.3-flash: only the firmware configuration differs.
+  - mrtd: e107136c99ae1745ab299e9462927890b7b1c984d5ef53fa5830584ad4246db663fdf96563b913e9e2471906b26f7aae
+    rtmr0: aebc82ac0a49277109180dd52284e8f9a7a40f17ba6839cea63562bf00ede039995feeda52211ea6ad93a4239e6235f2
+    rtmr1: 786417fa26b5d90d1289025506055e511ff09fd608f4727bb3cf159279a52af23117b6248024d0b186aceabebf6f86ec
+    rtmr2: 41800152afda682372d33b484e357002e2b179f64b7882e0f0529ad2373ad93898a3b4d3ffb9a433f406b986d4f4f291
 # AMD SEV-SNP model enclaves, captured on 2026-12-23 from both enclaves serving
 # deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated. Such a report carries no event log, so nothing names its
 # application or key service: the enclave is pinned whole, by the launch measurement of its report and the hash of the
