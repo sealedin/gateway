@@ -53,7 +53,6 @@ type Limits struct {
 	RequestBodyBytes         int    `json:"request_body_bytes"`
 	CallTimeoutSeconds       int    `json:"call_timeout_seconds"`
 	KeyRecoverWindowSeconds  int    `json:"key_recover_window_seconds"`
-	UpstreamReattestSeconds  int    `json:"upstream_reattest_seconds"`
 }
 
 // MeasuredLimits is the limits of every deployment.
@@ -61,8 +60,7 @@ func MeasuredLimits() Limits {
 	seconds := func(d time.Duration) int { return int(d / time.Second) }
 	return Limits{MinPurchaseUSD: strconv.Itoa(limits.MinPurchaseUSD), DefaultRequestsPerMinute: limits.DefaultRPM,
 		ParallelRequests: limits.ParallelRequests, RequestBodyBytes: limits.RequestBodyBytes,
-		CallTimeoutSeconds: seconds(limits.UpstreamCall), KeyRecoverWindowSeconds: seconds(limits.RecoverWindow),
-		UpstreamReattestSeconds: seconds(limits.UpstreamReattest)}
+		CallTimeoutSeconds: seconds(limits.UpstreamCall), KeyRecoverWindowSeconds: seconds(limits.RecoverWindow)}
 }
 
 // PriceLists is the list of each upstream, in the order the upstreams joined.

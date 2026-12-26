@@ -74,6 +74,15 @@ func NewProvider(api, apiKey string, client *http.Client, attester *Attester) *P
 	return &Provider{api: api, apiKey: apiKey, client: client, attester: attester}
 }
 
+// refused is the error of a request the NEAR AI gateway did not answer with a reply.
+func (p *Provider) refused(model string, resp *http.Response) error {
+	defer func() { _ = resp.Body.Close() }()
+	p.attester.Suspect(model)
+	// Withheld from the error, which is logged: only the size of what the gateway answered.
+	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, maxReply))
+	return &upstream.Error{Status: resp.StatusCode, Detail: fmt.Sprintf("withheld, %d bytes", n)}
+}
+
 // Invoke encrypts body to the model's verified key and returns the decrypted reply.
 func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, body []byte,
 	call *upstream.Call) (*upstream.Reply, error) {
@@ -104,10 +113,7 @@ func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, 
 		call.FirstByte = time.Now()
 	}
 	if resp.StatusCode != http.StatusOK {
-		defer func() { _ = resp.Body.Close() }()
-		// Withheld from the error, which is logged: only the size of what the gateway answered.
-		n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, maxReply))
-		return nil, &upstream.Error{Status: resp.StatusCode, Detail: fmt.Sprintf("withheld, %d bytes", n)}
+		return nil, p.refused(model, resp)
 	}
 	if stream {
 		return &upstream.Reply{ContentType: "text/event-stream", Body: prepared.DecryptSSE(&boundedEvents{body: resp.Body})}, nil
@@ -122,6 +128,7 @@ func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, 
 	}
 	plain, err := prepared.DecryptJSON(wire)
 	if err != nil {
+		p.attester.Suspect(model)
 		return nil, fmt.Errorf("nearai: decrypt: %w", err)
 	}
 	call.CompletionTokens = upstream.CompletionTokens(plain)

@@ -24,9 +24,11 @@ const (
 	// runtimeEvent is the dstack event type whose digest is recomputed from its payload; no other payload is authenticated.
 	runtimeEvent   = 0x08000001
 	runtimeRTMR    = 3
-	refreshBackoff = 10 * time.Second
 	attestReason   = "attest" // the stats' word for a model whose attestation did not pass
 	evidenceBudget = 2 * time.Minute
+	// recheckAfter is how old a verdict must be for a failed request to have the model attested again, so a run of
+	// failing requests costs one attestation a minute at most.
+	recheckAfter = time.Minute
 )
 
 // QuoteVerifier is the DCAP step; tdx.Verifier in production, a stub in tests.
@@ -45,7 +47,9 @@ type reports interface {
 	FetchModelAttestations(ctx context.Context, model string, o sdk.FetchOptions) (sdk.FetchedModelAttestations, error)
 }
 
-// Attester keeps per model the key every current report of that model vouches for, re-verifying on the interval.
+// Attester keeps per model the key every report of that model vouched for. A model is attested once: the key is
+// released by the pinned key service to the pinned application only, so the verdict on it holds while this process
+// lives. A request that fails has the model attested again (Suspect), which is how a rotated key is noticed.
 type Attester struct {
 	api    reports
 	tdx    QuoteVerifier
@@ -53,62 +57,64 @@ type Attester struct {
 	policy Policy
 	now    func() time.Time
 	log    *slog.Logger
-
-	mu     sync.Mutex
-	models map[string]*modelState
+	models upstream.States[modelState]
 }
 
 type modelState struct {
 	mu         sync.Mutex
+	refresh    upstream.Refresh
 	key        sdk.E2EEModelKey
 	verifiedAt time.Time
-	lastFailed time.Time
-	lastErr    error
+	suspect    bool // a request to the key failed: the next one attests the model again
 }
 
 // NewAttester returns an attester that reads reports through api and holds them to policy.
 func NewAttester(api reports, quotes QuoteVerifier, gpu GPUVerifier, policy Policy, log *slog.Logger) *Attester {
-	return &Attester{api: api, tdx: quotes, gpu: gpu, policy: policy, now: time.Now, log: log, models: map[string]*modelState{}}
+	return &Attester{api: api, tdx: quotes, gpu: gpu, policy: policy, now: time.Now, log: log}
 }
 
 // Key returns the model key to encrypt a request to; it fails closed.
 func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, error) {
-	state := a.state(model)
+	state := a.models.Get(model)
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	now := a.now()
-	if state.key.PublicKey != "" && now.Sub(state.verifiedAt) < a.policy.ReattestInterval {
+	if state.key.PublicKey != "" && !state.suspect {
 		return state.key, nil
 	}
-	if now.Sub(state.lastFailed) < refreshBackoff {
-		return sdk.E2EEModelKey{}, upstream.WithReason(
-			fmt.Errorf("%w: %s: last check failed: %w", upstream.ErrNoAttestedInstance, model, state.lastErr),
-			upstream.TransportReason(attestReason, state.lastErr))
+	state.suspect = false
+	err := state.refresh.Run(ctx, a.now, evidenceBudget, model, func(ctx context.Context) error {
+		key, err := a.verify(ctx, model)
+		if err != nil {
+			a.log.Warn("nearai: model rejected", "model", model, "err", err)
+			// Reports that could not be read say nothing against the key in use; reports that fail take it away.
+			if !errors.Is(err, errReports) {
+				state.key = sdk.E2EEModelKey{}
+			}
+			return upstream.WithReason(
+				fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err), upstream.TransportReason(attestReason, err))
+		}
+		state.key, state.verifiedAt = key, a.now()
+		a.log.Info("nearai: model attested", "model", model)
+		return nil
+	})
+	if state.key.PublicKey != "" {
+		return state.key, nil
 	}
-	// The check serves every waiter on this model, so the first caller's cancellation must not abort it.
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evidenceBudget)
-	defer cancel()
-	key, err := a.verify(checkCtx, model)
-	if err != nil {
-		state.key, state.lastFailed, state.lastErr = sdk.E2EEModelKey{}, a.now(), err
-		a.log.Warn("nearai: model rejected", "model", model, "err", err)
-		return sdk.E2EEModelKey{}, upstream.WithReason(
-			fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err), upstream.TransportReason(attestReason, err))
-	}
-	state.key, state.verifiedAt = key, a.now()
-	a.log.Info("nearai: model attested", "model", model)
-	return key, nil
+	return state.key, err
 }
 
-func (a *Attester) state(model string) *modelState {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	state, ok := a.models[model]
-	if !ok {
-		state = &modelState{}
-		a.models[model] = state
+// Suspect has the next request attest the model again, after a request encrypted to its key failed. A verdict younger
+// than recheckAfter is left alone, and so is one a running check is about to replace.
+func (a *Attester) Suspect(model string) {
+	state := a.models.Get(model)
+	if !state.mu.TryLock() {
+		return
 	}
-	return state
+	defer state.mu.Unlock()
+	if state.key.PublicKey != "" && a.now().Sub(state.verifiedAt) >= recheckAfter {
+		state.suspect, state.verifiedAt = true, a.now()
+		a.log.Info("nearai: model to be attested again after a failed request", "model", model)
+	}
 }
 
 // verify requires every report of the model to pass and to vouch for one key: the gateway may send a request encrypted
@@ -116,7 +122,7 @@ func (a *Attester) state(model string) *modelState {
 func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, error) {
 	fetched, err := a.api.FetchModelAttestations(ctx, model, sdk.FetchOptions{SigningAlgo: sdk.Ed25519})
 	if err != nil {
-		return sdk.E2EEModelKey{}, fmt.Errorf("nearai: reports: %w", err)
+		return sdk.E2EEModelKey{}, fmt.Errorf("%w: %w", errReports, err)
 	}
 	if len(fetched.Attestations) == 0 {
 		return sdk.E2EEModelKey{}, errors.New("nearai: no model report")
@@ -152,6 +158,8 @@ func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, 
 	}
 	return sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: key}, nil
 }
+
+var errReports = errors.New("nearai: reports unread")
 
 const tcbUpToDate = "UpToDate"
 

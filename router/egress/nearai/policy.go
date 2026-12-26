@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	sdk "github.com/nearai/inference-sdk/go"
 	"gopkg.in/yaml.v3"
@@ -26,10 +25,9 @@ const (
 	composeHashSize = 32
 )
 
-// Policy is the measured NEAR AI policy: the host, how long a verified key is used, and what a model enclave must be.
+// Policy is the measured NEAR AI policy: the host and what a model enclave must be.
 type Policy struct {
-	API              string        `yaml:"api"`
-	ReattestInterval time.Duration `yaml:"reattest_interval"`
+	API string `yaml:"api"`
 	// AppIDs are the dstack applications whose key service releases the model keys: the enclave is one NEAR AI runs.
 	AppIDs []string `yaml:"app_ids"`
 	// KeyProviders are the key services an enclave may take its keys from.
@@ -74,9 +72,6 @@ func (p Policy) Validate() error {
 	u, err := url.Parse(p.API)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.String() != "https://"+u.Host {
 		return fmt.Errorf("nearai: policy api %q must be a bare https origin", p.API)
-	}
-	if p.ReattestInterval <= 0 {
-		return errors.New("nearai: policy reattest_interval must be positive")
 	}
 	if len(p.AppIDs) == 0 || len(p.KeyProviders) == 0 || len(p.Guests) == 0 {
 		return errors.New("nearai: policy must pin at least one app id, one key provider and one guest")

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,15 +138,18 @@ func get(ctx context.Context, client *http.Client, target, apiKey string) ([]byt
 		return nil, fmt.Errorf("GET %s: response exceeds %d bytes", path, maxBody)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, &statusError{path: path, status: resp.StatusCode}
+		// Retry-After in seconds is the only form the attester honors; a date or nothing counts as none.
+		after, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return nil, &statusError{path: path, status: resp.StatusCode, retryAfter: time.Duration(max(after, 0)) * time.Second}
 	}
 	return body, nil
 }
 
 // statusError is an answer of the Chutes API that is not 200.
 type statusError struct {
-	path   string
-	status int
+	path       string
+	status     int
+	retryAfter time.Duration
 }
 
 func (e *statusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.path, e.status) }

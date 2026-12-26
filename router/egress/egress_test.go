@@ -38,7 +38,6 @@ func TestLoadMeasuredPolicy(t *testing.T) {
 	require.Equal(t, "chutes", p.Provider)
 	require.Equal(t, "https://api.chutes.ai", p.Hosts.API)
 	require.Equal(t, "https://llm.chutes.ai", p.Hosts.Catalog)
-	require.Equal(t, 15*time.Minute, p.ReattestInterval)
 	require.Len(t, p.Upstream.TDX.MRTD, 1)
 	require.Len(t, p.Upstream.TDX.Images, 4)
 	require.ElementsMatch(t, []string{"HOPPER", "BLACKWELL"}, p.Upstream.GPU.Archs)
@@ -58,7 +57,7 @@ func TestLoadPolicyRejects(t *testing.T) {
 			return strings.Replace(s, "https://llm.chutes.ai", "https://llm.chutes.ai/v1", 1)
 		}, "https"},
 		{"other provider", func(s string) string { return strings.Replace(s, "provider: chutes", "provider: other", 1) }, "provider"},
-		{"zero interval", func(s string) string { return strings.Replace(s, "reattest_interval: 15m", "reattest_interval: 0s", 1) }, "interval"},
+		{"retired interval", func(s string) string { return s + "\nreattest_interval: 15m\n" }, "reattest_interval"},
 		{"no mrtd", func(s string) string {
 			return regexp.MustCompile(`(?m)^  mrtd:\n    - \w+\n`).ReplaceAllString(s, "  mrtd: []\n")
 		}, "mrtd"},

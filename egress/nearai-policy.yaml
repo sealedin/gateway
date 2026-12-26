@@ -4,8 +4,6 @@
 # deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated (seven enclaves, two guest builds), with
 # go test -tags live -run Discover ./internal/egress/nearai.
 api: https://cloud-api.near.ai
-# How long a model's verified key is used before every report of the model is fetched and verified again.
-reattest_interval: 15m
 # The dstack application of the model enclaves: its key service releases the model keys only to deployments NEAR AI
 # authorized, which is what the key a request is encrypted to stands on.
 app_ids:

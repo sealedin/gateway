@@ -201,14 +201,13 @@ func TestInvokeErrors(t *testing.T) {
 
 func TestInvokeFailsClosedWithoutAttestedInstance(t *testing.T) {
 	f := newFakeChutes(t)
-	att, err := chutes.NewAttester(f.srv.URL, "cpk_test", f.srv.Client(), &stubVerifier{now: time.Now}, time.Hour,
+	att := chutes.NewAttester(f.srv.URL, "cpk_test", f.srv.Client(), &stubVerifier{now: time.Now},
 		slog.New(slog.DiscardHandler))
-	require.NoError(t, err)
 	chutes.SetGetter(att, func(context.Context, string, string) ([]byte, error) {
 		return []byte(`{"instances":[],"nonce_expires_in":60}`), nil
 	})
 	p := chutes.NewProvider(f.srv.URL, "cpk_test", f.srv.Client(), chutes.NewCatalog(f.srv.URL, f.srv.Client()), att)
-	_, err = p.Invoke(context.Background(), "org/m-TEE", "/v1/chat/completions", false, []byte(`{}`), &upstream.Call{})
+	_, err := p.Invoke(context.Background(), "org/m-TEE", "/v1/chat/completions", false, []byte(`{}`), &upstream.Call{})
 	require.ErrorIs(t, err, upstream.ErrNoAttestedInstance)
 	require.Nil(t, f.seen, "nothing was sent upstream")
 }
@@ -220,10 +219,8 @@ func newProviderAttester(t *testing.T, f *fakeChutes) *chutes.Attester {
 
 func loggedAttester(t *testing.T, f *fakeChutes, log *slog.Logger) *chutes.Attester {
 	t.Helper()
-	att, err := chutes.NewAttester(f.srv.URL, "cpk_test", f.srv.Client(),
-		&stubVerifier{accept: map[string]bool{"i1": true}, now: time.Now}, time.Hour, log)
-	require.NoError(t, err)
-	return att
+	return chutes.NewAttester(f.srv.URL, "cpk_test", f.srv.Client(),
+		&stubVerifier{accept: map[string]bool{"i1": true}, now: time.Now}, log)
 }
 
 // loggedMux is the real provider behind the real mux, with every line of both in one log.
