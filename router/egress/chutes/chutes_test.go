@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -404,13 +405,16 @@ type stubVerifier struct {
 	fault  error // the verifier's own failure, whatever the instance
 	calls  atomic.Int32
 	now    func() time.Time
+	mu     sync.Mutex
 	listed map[string]chutes.Listed // what each instance was last verified against
 }
 
 func (s *stubVerifier) Verify(_ context.Context, ev chutes.Evidence, _ string, listed chutes.Listed) (*chutes.Verified, error) {
 	pubkey := listed.Pubkey
 	if s.listed != nil {
+		s.mu.Lock()
 		s.listed[ev.InstanceID] = listed
+		s.mu.Unlock()
 	}
 	s.calls.Add(1)
 	if s.fault != nil {
