@@ -24,7 +24,7 @@ services:
   # TLS edge: ACME HTTPS for the custom domain through the platform gateway's SNI passthrough, so the certificate is
   # ours and /v1/tls endorses it; TLS-ALPN-01 only, since :80 never passes through (HTTP-01 off, no port 80 published).
   edge:
-    image: ghcr.io/sealedin/gateway-edge@sha256:907b080ca040e8f01e82c49b80e5e52563c79b049f00b892f2e2485f84594a65
+    image: ghcr.io/sealedin/gateway-edge@sha256:8f87bb7a679a76dcca793609e48b0db4db71092f7ee4990da9baf8cc0ef107ed
     environment:
       # &domain: single source of the app domain, shared with identity's -edge-sni; compose refuses to start unset.
       EDGE_DOMAIN: &domain "${SEALEDIN_EDGE_DOMAIN:?set SEALEDIN_EDGE_DOMAIN in the env file}"
@@ -44,7 +44,7 @@ services:
       - egress
 
   gateway:
-    image: ghcr.io/sealedin/gateway-gateway@sha256:d46727a0fccb90b6f7b779ea8d440ccc6184f4aaafc65aebfff851dbb1cb1c5c
+    image: ghcr.io/sealedin/gateway-gateway@sha256:4e33e4d05480d6551cd67b5cd94eb29973c487cf8d0a85daa863d9e4cb86d733
     # The gateway holds no provider key: its only upstream is the egress, which funds Chutes and NEAR AI with CHUTES_API_KEY and NEAR_AI_API_KEY.
     environment:
       # Postgres enables LiteLLM virtual keys: revocable per-member keys with budgets and rate limits.
@@ -65,7 +65,7 @@ services:
   # Attested egress: the gateway's upstream for TEE models. It verifies each Chutes instance and each NEAR AI model
   # enclave against the policies baked into its image and forwards end-to-end encrypted to the attested key; never published.
   egress:
-    image: ghcr.io/sealedin/gateway-egress@sha256:f133b3d4f0a4dc6c22dc6e940629ad323f3231b1d59e30a42818dc2941ca33ee
+    image: ghcr.io/sealedin/gateway-egress@sha256:635467fd6af897c7cd68ee86375077a2422020aa4b7729e307ed57b3516c4703
     environment:
       CHUTES_API_KEY: ${CHUTES_API_KEY:?set CHUTES_API_KEY in the env file}
       NEAR_AI_API_KEY: ${NEAR_AI_API_KEY:?set NEAR_AI_API_KEY in the env file}
@@ -76,7 +76,7 @@ services:
   # The sales service's only path to Solana: an allowlist of JSON-RPC methods to the hosts baked into its image; it holds
   # the provider's API key and no other; never published.
   rpcproxy:
-    image: ghcr.io/sealedin/gateway-rpcproxy@sha256:06a84be4352557d0aab698051edfd071c0023a424ca1e75cdc12906ac4faa62e
+    image: ghcr.io/sealedin/gateway-rpcproxy@sha256:e05c991d067a59d0f9ea3b1d0480e3cce1ee8d5868d2e6016f57fa92626ee908
     environment:
       SOLANA_RPC_API_KEY: ${SOLANA_RPC_API_KEY:?set SOLANA_RPC_API_KEY in the env file}
     networks:
@@ -86,7 +86,7 @@ services:
   # Between the edge and LiteLLM's inference routes: reads every reply to its end, so a client hanging up or stalling cannot
   # escape metering. Holds no secret and has no route out; never published.
   drain:
-    image: ghcr.io/sealedin/gateway-drain@sha256:5505077c6fb42046101f6e0dfecccddae9c83e1642e402c5b1fac587c853a7a8
+    image: ghcr.io/sealedin/gateway-drain@sha256:85993b5289d26fc1529eb4b5ed8949119ee773662116fa8322771abbff9416b9
     # Above the server's shutdown budget, so what is running still gets billed.
     stop_grace_period: 12m
     depends_on:
@@ -97,7 +97,7 @@ services:
   # Sells keys over x402: parses clients' transactions and holds the operators' fee payer key, the one service that does. It
   # takes the secret behind sold keys and the master key from the identity's tmpfs volumes and has no agent socket; never published.
   sales:
-    image: ghcr.io/sealedin/gateway-sales@sha256:14149936f8d6c1279b39c12043c1f8a053f2702bb37b63c5ea76bae88cc95a6f
+    image: ghcr.io/sealedin/gateway-sales@sha256:d11dd54273114491dd20cd0b46aa143890eb0505cd11cb2ba5bc91794ee9a6d9
     command: ["-virtual-key-secret-file", "/run/sealedin-virtualkey/virtual-key-secret", "-fee-payer-address-file", "/run/sealedin-feepayer-address/fee-payer-address", "-master-key-file", "/run/sealedin/litellm-master-key"]
     environment:
       SEALEDIN_FEE_PAYER_KEY: ${SEALEDIN_FEE_PAYER_KEY:?set SEALEDIN_FEE_PAYER_KEY in the env file}
@@ -128,7 +128,7 @@ services:
       - internal
 
   identity:
-    image: ghcr.io/sealedin/gateway-identity@sha256:0c7c183e84d6dd4426da51efafd11629f0d998a1f36af29df0453b91def85e7f
+    image: ghcr.io/sealedin/gateway-identity@sha256:f1c24c006f721de0ee98167fbc3ae3b6946eefc474c1bb112937ace9ba2a8da9
     # The signed catalog (/v1/catalog) is the image's measured price sheet; the private listener on :8473 is edge-only.
     command: ["-edge-sni", *domain, "-private-listen", ":8473"]
     environment:
