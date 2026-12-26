@@ -27,6 +27,9 @@ const (
 	refreshBackoff = 10 * time.Second
 	attestReason   = "attest" // the stats' word for a model whose attestation did not pass
 	evidenceBudget = 2 * time.Minute
+	// recheckAfter is how old a verdict must be for a failed request to have the model attested again, so a run of
+	// failing requests costs one attestation a minute at most.
+	recheckAfter = time.Minute
 )
 
 // QuoteVerifier is the DCAP step; tdx.Verifier in production, a stub in tests.
@@ -45,7 +48,9 @@ type reports interface {
 	FetchModelAttestations(ctx context.Context, model string, o sdk.FetchOptions) (sdk.FetchedModelAttestations, error)
 }
 
-// Attester keeps per model the key every current report of that model vouches for, re-verifying on the interval.
+// Attester keeps per model the key every report of that model vouched for. A model is attested once: the key is
+// released by the pinned key service to the pinned application only, so the verdict on it holds while this process
+// lives. A request that fails has the model attested again (Suspect), which is how a rotated key is noticed.
 type Attester struct {
 	api    reports
 	tdx    QuoteVerifier
@@ -77,7 +82,7 @@ func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, err
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	now := a.now()
-	if state.key.PublicKey != "" && now.Sub(state.verifiedAt) < a.policy.ReattestInterval {
+	if state.key.PublicKey != "" {
 		return state.key, nil
 	}
 	if now.Sub(state.lastFailed) < refreshBackoff {
@@ -98,6 +103,20 @@ func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, err
 	state.key, state.verifiedAt = key, a.now()
 	a.log.Info("nearai: model attested", "model", model)
 	return key, nil
+}
+
+// Suspect forgets the model's key after a request encrypted to it failed, so the next request attests the model
+// again. A verdict younger than recheckAfter is kept, and so is one a running check is about to replace.
+func (a *Attester) Suspect(model string) {
+	state := a.state(model)
+	if !state.mu.TryLock() {
+		return
+	}
+	defer state.mu.Unlock()
+	if state.key.PublicKey != "" && a.now().Sub(state.verifiedAt) >= recheckAfter {
+		state.key = sdk.E2EEModelKey{}
+		a.log.Info("nearai: model to be attested again after a failed request", "model", model)
+	}
 }
 
 func (a *Attester) state(model string) *modelState {

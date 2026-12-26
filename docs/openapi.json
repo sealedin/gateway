@@ -1536,10 +1536,6 @@
               "key_recover_window_seconds": {
                 "type": "integer",
                 "description": "How far the timestamp of a recovery proof may be from now"
-              },
-              "upstream_reattest_seconds": {
-                "type": "integer",
-                "description": "How often a NEAR AI model is attested again; a Chutes instance is attested once per E2EE key"
               }
             }
           }

@@ -48,7 +48,6 @@ func measuredPolicy(t *testing.T) nearai.Policy {
 func TestMeasuredPolicyLoads(t *testing.T) {
 	p := measuredPolicy(t)
 	require.Equal(t, "https://cloud-api.near.ai", p.API)
-	require.Equal(t, 15*time.Minute, p.ReattestInterval)
 	require.Equal(t, []string{appID}, p.AppIDs)
 	require.Len(t, p.Guests, 2)
 	require.Len(t, p.SNPGuests, 1)
@@ -61,7 +60,6 @@ func TestPolicyRejects(t *testing.T) {
 	}{
 		{"http api", func(p *nearai.Policy) { p.API = "http://cloud-api.near.ai" }},
 		{"api with path", func(p *nearai.Policy) { p.API += "/v1" }},
-		{"zero interval", func(p *nearai.Policy) { p.ReattestInterval = 0 }},
 		{"no app id", func(p *nearai.Policy) { p.AppIDs = nil }},
 		{"short app id", func(p *nearai.Policy) { p.AppIDs = []string{"2c0a"} }},
 		{"no key provider", func(p *nearai.Policy) { p.KeyProviders = nil }},
@@ -214,9 +212,36 @@ func TestAttesterAcceptsAndCaches(t *testing.T) {
 	key, err := a.Key(t.Context(), model)
 	require.NoError(t, err)
 	require.Equal(t, sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: hex.EncodeToString(first.pub)}, key)
+	clock := time.Now()
+	nearai.SetClock(a, func() time.Time { return clock })
+	clock = clock.Add(24 * time.Hour)
 	_, err = a.Key(t.Context(), model)
 	require.NoError(t, err)
+	require.Equal(t, 1, w.fetches, "a model verified once is not attested again, however long ago that was")
+}
+
+// A failed request has the model attested again, which is how a rotated key is noticed, but not more than once a minute.
+func TestAFailedRequestAttestsTheModelAgain(t *testing.T) {
+	w := &stubWorld{enclaves: []*enclave{newEnclave(t, measuredPolicy(t))}}
+	a := attester(t, w)
+	clock := time.Now()
+	nearai.SetClock(a, func() time.Time { return clock })
+	status := http.StatusServiceUnavailable
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(status) }))
+	t.Cleanup(server.Close)
+	p := nearai.NewProvider(server.URL, "account-key", server.Client(), a)
+	invoke := func() {
+		_, err := p.Invoke(t.Context(), model, "/v1/chat/completions", false, []byte(`{"model":"org/model"}`), &upstream.Call{})
+		require.Error(t, err)
+	}
+	invoke()
+	invoke()
+	require.Equal(t, 1, w.fetches, "the verdict is a moment old: the refusal is not about the key")
+	clock = clock.Add(2 * time.Minute)
+	invoke()
 	require.Equal(t, 1, w.fetches)
+	invoke()
+	require.Equal(t, 2, w.fetches, "the request after a refused one attests the model again")
 }
 
 func TestAttesterRefuses(t *testing.T) {

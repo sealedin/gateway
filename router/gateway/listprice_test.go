@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -436,13 +435,13 @@ func TestCatalogNamesEveryList(t *testing.T) {
 	require.Len(t, catalog.ListSources, len(providers), "every upstream that serves a model names its list")
 }
 
-// The published limits are the enforced ones. Two of them are enforced by measured files Go does not import, the edge
-// table and the egress policies, so those files are read here.
+// The published limits are the enforced ones. One of them is enforced by a measured file Go does not import, the edge
+// table, so that file is read here.
 func TestCatalogLimitsAreTheEnforcedOnes(t *testing.T) {
 	t.Parallel()
 	got := gateway.MeasuredCatalog().Limits
 	require.Equal(t, gateway.Limits{MinPurchaseUSD: "5", DefaultRequestsPerMinute: 60, ParallelRequests: 10,
-		RequestBodyBytes: 32 << 20, CallTimeoutSeconds: 600, KeyRecoverWindowSeconds: 120, UpstreamReattestSeconds: 900}, got)
+		RequestBodyBytes: 32 << 20, CallTimeoutSeconds: 600, KeyRecoverWindowSeconds: 120}, got)
 
 	caddyfile, err := os.ReadFile(filepath.Join("..", "..", "edge", "Caddyfile"))
 	require.NoError(t, err)
@@ -451,16 +450,6 @@ func TestCatalogLimitsAreTheEnforcedOnes(t *testing.T) {
 	mib, err := strconv.Atoi(size[0][1])
 	require.NoError(t, err)
 	require.Equal(t, got.RequestBodyBytes, mib<<20)
-
-	for _, name := range []string{"nearai-policy.yaml"} {
-		var policy struct {
-			ReattestInterval time.Duration `yaml:"reattest_interval"`
-		}
-		raw, readErr := os.ReadFile(filepath.Join("..", "..", "egress", name))
-		require.NoError(t, readErr)
-		require.NoError(t, yaml.Unmarshal(raw, &policy))
-		require.Equal(t, time.Duration(got.UpstreamReattestSeconds)*time.Second, policy.ReattestInterval, name)
-	}
 }
 
 // everSold is every id this gateway has sold, in any release. A model that leaves the catalog stays here and must be

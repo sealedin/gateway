@@ -158,7 +158,7 @@ func wireNearAI(policyPath, apiKey string, quotes nearai.QuoteVerifier, gpus nea
 		return nil, fmt.Errorf("nearai: evidence client: %w", err)
 	}
 	logger.Info("egress policy loaded", "provider", gateway.ProviderNearAI, "api", policy.API,
-		"reattest_interval", policy.ReattestInterval, "guests", len(policy.Guests))
+		"guests", len(policy.Guests))
 	attester := nearai.NewAttester(reports, quotes, gpus, policy, logger)
 	return nearai.NewProvider(policy.API, apiKey, newClient(upstreamTimeout), attester), nil
 }
