@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -399,12 +400,16 @@ func TestProviderUnlisted(t *testing.T) {
 
 type stubVerifier struct {
 	accept map[string]bool
+	fault  error // the verifier's own failure, whatever the instance
 	calls  atomic.Int32
 	now    func() time.Time
 }
 
 func (s *stubVerifier) Verify(_ context.Context, ev chutes.Evidence, _, pubkey string) (*chutes.Verified, error) {
 	s.calls.Add(1)
+	if s.fault != nil {
+		return nil, s.fault
+	}
 	if !s.accept[ev.InstanceID] {
 		return nil, errors.New("stub: rejected")
 	}
@@ -577,6 +582,22 @@ func TestAttesterEvidenceRefusedWithNothingVerified(t *testing.T) {
 	api.evidenceErr = nil
 	clock = clock.Add(time.Minute)
 	_, err = att.Take(ctx, "chute-1")
+	require.NoError(t, err)
+}
+
+// A verifier that could not reach its own sources has judged nothing: the instance is tried again at the next refresh.
+func TestAttesterDoesNotRememberAVerifierFault(t *testing.T) {
+	api := &fakeAPI{instances: `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA","nonces":["n1"]}],"nonce_expires_in":60}`,
+		evidence: `{"evidence":[{"instance_id":"a"}]}`}
+	clock := captureTime()
+	now := func() time.Time { return clock }
+	verifier := &stubVerifier{accept: map[string]bool{"a": true}, now: now,
+		fault: &chutes.CheckError{Check: "gpu", Err: &net.DNSError{Err: "no such host", IsTimeout: true}}}
+	att := newAttester(t, api, verifier, now)
+	_, err := att.Take(context.Background(), "chute-1")
+	require.Equal(t, "none_verified_gpu", upstream.Reason(err))
+	verifier.fault = nil
+	_, err = att.Take(context.Background(), "chute-1")
 	require.NoError(t, err)
 }
 

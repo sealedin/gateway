@@ -65,6 +65,7 @@ type modelState struct {
 	refresh    upstream.Refresh
 	key        sdk.E2EEModelKey
 	verifiedAt time.Time
+	suspect    bool // a request to the key failed: the next one attests the model again
 }
 
 // NewAttester returns an attester that reads reports through api and holds them to policy.
@@ -77,13 +78,18 @@ func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, err
 	state := a.models.Get(model)
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if state.key.PublicKey != "" {
+	if state.key.PublicKey != "" && !state.suspect {
 		return state.key, nil
 	}
+	state.suspect = false
 	err := state.refresh.Run(ctx, a.now, evidenceBudget, model, func(ctx context.Context) error {
 		key, err := a.verify(ctx, model)
 		if err != nil {
 			a.log.Warn("nearai: model rejected", "model", model, "err", err)
+			// Reports that could not be read say nothing against the key in use; reports that fail take it away.
+			if !errors.Is(err, errReports) {
+				state.key = sdk.E2EEModelKey{}
+			}
 			return upstream.WithReason(
 				fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err), upstream.TransportReason(attestReason, err))
 		}
@@ -91,11 +97,14 @@ func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, err
 		a.log.Info("nearai: model attested", "model", model)
 		return nil
 	})
+	if state.key.PublicKey != "" {
+		return state.key, nil
+	}
 	return state.key, err
 }
 
-// Suspect forgets the model's key after a request encrypted to it failed, so the next request attests the model
-// again. A verdict younger than recheckAfter is kept, and so is one a running check is about to replace.
+// Suspect has the next request attest the model again, after a request encrypted to its key failed. A verdict younger
+// than recheckAfter is left alone, and so is one a running check is about to replace.
 func (a *Attester) Suspect(model string) {
 	state := a.models.Get(model)
 	if !state.mu.TryLock() {
@@ -103,7 +112,7 @@ func (a *Attester) Suspect(model string) {
 	}
 	defer state.mu.Unlock()
 	if state.key.PublicKey != "" && a.now().Sub(state.verifiedAt) >= recheckAfter {
-		state.key = sdk.E2EEModelKey{}
+		state.suspect, state.verifiedAt = true, a.now()
 		a.log.Info("nearai: model to be attested again after a failed request", "model", model)
 	}
 }
@@ -113,7 +122,7 @@ func (a *Attester) Suspect(model string) {
 func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, error) {
 	fetched, err := a.api.FetchModelAttestations(ctx, model, sdk.FetchOptions{SigningAlgo: sdk.Ed25519})
 	if err != nil {
-		return sdk.E2EEModelKey{}, fmt.Errorf("nearai: reports: %w", err)
+		return sdk.E2EEModelKey{}, fmt.Errorf("%w: %w", errReports, err)
 	}
 	if len(fetched.Attestations) == 0 {
 		return sdk.E2EEModelKey{}, errors.New("nearai: no model report")
@@ -149,6 +158,8 @@ func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, 
 	}
 	return sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: key}, nil
 }
+
+var errReports = errors.New("nearai: reports unread")
 
 const tcbUpToDate = "UpToDate"
 

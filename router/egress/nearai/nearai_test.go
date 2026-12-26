@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -226,8 +227,11 @@ func TestAFailedRequestAttestsTheModelAgain(t *testing.T) {
 	a := attester(t, w)
 	clock := time.Now()
 	nearai.SetClock(a, func() time.Time { return clock })
-	status := http.StatusServiceUnavailable
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(status) }))
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		rw.WriteHeader(http.StatusServiceUnavailable)
+	}))
 	t.Cleanup(server.Close)
 	p := nearai.NewProvider(server.URL, "account-key", server.Client(), a)
 	invoke := func() {
@@ -242,6 +246,15 @@ func TestAFailedRequestAttestsTheModelAgain(t *testing.T) {
 	require.Equal(t, 1, w.fetches)
 	invoke()
 	require.Equal(t, 2, w.fetches, "the request after a refused one attests the model again")
+
+	// Reports that cannot be read do not take the verified key away: the request still leaves.
+	w.fetchErr = errors.New("down")
+	clock = clock.Add(2 * time.Minute)
+	invoke()
+	before := hits.Load()
+	invoke()
+	require.Equal(t, 3, w.fetches)
+	require.Equal(t, before+1, hits.Load(), "sent to the key verified before")
 }
 
 func TestAttesterRefuses(t *testing.T) {

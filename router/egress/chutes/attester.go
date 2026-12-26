@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -271,7 +272,11 @@ func (a *Attester) verifyStale(ctx context.Context, state *chuteState, chuteID, 
 					check = refused.Check
 				}
 				mu.Lock()
-				state.rejected[ev.InstanceID], state.lastCheck = rejection{pubkey: stale[ev.InstanceID], at: now}, check
+				state.lastCheck = check
+				// A check that could not be made says nothing about the instance: it is tried again on the next refresh.
+				if _, unreached := errors.AsType[net.Error](verifyErr); !unreached && ctx.Err() == nil {
+					state.rejected[ev.InstanceID] = rejection{pubkey: stale[ev.InstanceID], at: now}
+				}
 				mu.Unlock()
 				a.log.Warn("chutes: instance rejected", "chute", chuteID, "instance", ev.InstanceID, "check", check, "err", verifyErr)
 				return
