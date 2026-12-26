@@ -5,7 +5,6 @@ hosts:
   api: https://api.example.test
   catalog: https://llm.example.test
 
-reattest_interval: 15m
 tdx:
   # MRTD comment.
   mrtd:

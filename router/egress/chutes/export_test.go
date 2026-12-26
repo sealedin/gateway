@@ -44,3 +44,8 @@ func SetGetter(a *Attester, get func(ctx context.Context, url, apiKey string) ([
 func (v *Verifier) CheckGPUs(ctx context.Context, ev Evidence, nonce [nonceByteLen]byte) (*nvidia.Verdict, error) {
 	return v.checkGPUs(ctx, ev, nonce)
 }
+
+// StatusError is the Chutes API answering status, naming retryAfter as the time to come back.
+func StatusError(status int, retryAfter time.Duration) error {
+	return &statusError{path: "/test", status: status, retryAfter: retryAfter}
+}

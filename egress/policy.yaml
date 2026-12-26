@@ -8,8 +8,6 @@ provider: chutes
 hosts:
   api: https://api.chutes.ai
   catalog: https://llm.chutes.ai
-# How long a verified instance stays trusted before a fresh nonce re-attests it; a changed E2EE key re-attests at once.
-reattest_interval: 15m
 tdx:
   # MRTD: the sek8s virtual firmware (OVMF). One build across the fleet.
   mrtd:

@@ -243,11 +243,10 @@ func TestRejectedInstanceEntryNamesTheCheck(t *testing.T) {
 	var logs strings.Builder
 	api := &fakeAPI{instances: `{"instances":[{"instance_id":"a","e2e_pubkey":"pk","nonces":["n1"]}],"nonce_expires_in":60}`,
 		evidence: `{"evidence":[{"instance_id":"a"}]}`}
-	att, err := chutes.NewAttester("https://api.test", "cpk_test", http.DefaultClient, rejectingVerifier{}, time.Minute,
+	att := chutes.NewAttester("https://api.test", "cpk_test", http.DefaultClient, rejectingVerifier{},
 		slog.New(slog.NewTextHandler(&logs, nil)))
-	require.NoError(t, err)
 	chutes.SetGetter(att, api.get)
-	_, err = att.Take(context.Background(), "chute-1")
+	_, err := att.Take(context.Background(), "chute-1")
 	require.ErrorIs(t, err, upstream.ErrNoAttestedInstance)
 	require.Contains(t, logs.String(), "check=dcap")
 	require.Contains(t, logs.String(), "instance=a")
@@ -409,14 +408,15 @@ func (s *stubVerifier) Verify(_ context.Context, ev chutes.Evidence, _, pubkey s
 	if !s.accept[ev.InstanceID] {
 		return nil, errors.New("stub: rejected")
 	}
-	return &chutes.Verified{InstanceID: ev.InstanceID, Pubkey: pubkey, VerifiedAt: s.now(), ExpiresAt: s.now().Add(time.Hour)}, nil
+	return &chutes.Verified{InstanceID: ev.InstanceID, Pubkey: pubkey, VerifiedAt: s.now()}, nil
 }
 
 type fakeAPI struct {
-	instances string
-	evidence  string
-	failInst  bool
-	calls     []string
+	instances   string
+	evidence    string
+	evidenceErr error
+	failInst    bool
+	calls       []string
 }
 
 func (f *fakeAPI) get(_ context.Context, url, key string) ([]byte, error) {
@@ -431,9 +431,17 @@ func (f *fakeAPI) get(_ context.Context, url, key string) ([]byte, error) {
 		}
 		return []byte(f.instances), nil
 	case strings.Contains(url, "/evidence?nonce="):
-		return []byte(f.evidence), nil
+		return []byte(f.evidence), f.evidenceErr
 	}
 	return nil, fmt.Errorf("fake: unexpected %s", url)
+}
+
+func newAttester(t *testing.T, api *fakeAPI, verifier chutes.InstanceVerifier, now func() time.Time) *chutes.Attester {
+	t.Helper()
+	att := chutes.NewAttester("https://api.test", "cpk_test", http.DefaultClient, verifier, slog.New(slog.DiscardHandler))
+	chutes.SetGetter(att, api.get)
+	chutes.SetClock(att, now)
+	return att
 }
 
 func TestAttesterTake(t *testing.T) {
@@ -445,13 +453,7 @@ func TestAttesterTake(t *testing.T) {
 	clock := captureTime()
 	now := func() time.Time { return clock }
 	verifier := &stubVerifier{accept: map[string]bool{"a": true}, now: now}
-	att, err := chutes.NewAttester("https://api.test", "cpk_test", http.DefaultClient, verifier, 15*time.Minute,
-		slog.New(slog.DiscardHandler))
-	require.NoError(t, err)
-	chutes.SetGetter(att, api.get)
-	chutes.SetClock(att, now)
-	_, err = chutes.NewAttester("https://api.test", "cpk_test", http.DefaultClient, verifier, 0, slog.New(slog.DiscardHandler))
-	require.Error(t, err, "a zero interval would never consider an instance current")
+	att := newAttester(t, api, verifier, now)
 	ctx := context.Background()
 
 	first, err := att.Take(ctx, "chute-1")
@@ -465,29 +467,39 @@ func TestAttesterTake(t *testing.T) {
 	require.Equal(t, "n2", second.Nonce, "second nonce from the pool, no API call")
 	require.Len(t, api.calls, 2)
 
-	// Pool exhausted: instances and evidence refetched, only the rejected instance is retried; a stays current.
+	// Pool exhausted: only the instances are read again. a is remembered as verified and b as rejected.
 	_, err = att.Take(ctx, "chute-1")
 	require.NoError(t, err)
-	require.Len(t, api.calls, 4)
+	require.Len(t, api.calls, 3)
+	require.Equal(t, int32(2), verifier.calls.Load())
+
+	// A rejection is forgotten after half an hour, and only the rejected instance is verified again.
+	clock = clock.Add(31 * time.Minute)
+	_, err = att.Take(ctx, "chute-1")
+	require.NoError(t, err)
+	require.Len(t, api.calls, 5)
 	require.Equal(t, int32(3), verifier.calls.Load())
 
-	// A rotated E2EE key on a verified instance forces re-attestation of that instance.
+	// A rotated E2EE key on a verified instance is a key never seen: that instance is attested again.
 	api.instances = `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA2","nonces":["n9"]}],"nonce_expires_in":60}`
 	clock = clock.Add(time.Minute)
 	rotated, err := att.Take(ctx, "chute-1")
 	require.NoError(t, err)
 	require.Equal(t, "pkA2", rotated.Pubkey)
 	require.Equal(t, int32(4), verifier.calls.Load())
+	require.Len(t, api.calls, 7)
 
-	// Past the re-attestation interval the instance is verified again even with the same key.
-	clock = clock.Add(16 * time.Minute)
+	// A key verified once stays verified: a day later the same key costs no evidence read.
+	clock = clock.Add(24 * time.Hour)
 	_, err = att.Take(ctx, "chute-1")
 	require.NoError(t, err)
-	require.Equal(t, int32(5), verifier.calls.Load())
+	require.Equal(t, int32(4), verifier.calls.Load())
+	require.Len(t, api.calls, 8)
 
 	// Fail closed: a rejected fleet yields no target, and an unreachable API is an error, never a stale target.
+	api.instances = `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA3","nonces":["n9"]}],"nonce_expires_in":60}`
 	verifier.accept = map[string]bool{}
-	clock = clock.Add(16 * time.Minute)
+	clock = clock.Add(time.Minute)
 	_, err = att.Take(ctx, "chute-1")
 	require.ErrorIs(t, err, upstream.ErrNoAttestedInstance)
 	require.Equal(t, "none_verified_unknown", upstream.Reason(err), "the stats name the check the fleet failed")
@@ -508,7 +520,82 @@ func TestAttesterTake(t *testing.T) {
 	require.Len(t, api.calls, calls)
 }
 
-// signedBody re-encodes the fixture's attested_body with the signed quote under the given field names and re-signs it.
+// An evidence read the API refuses must not take down the instances already verified, and is not repeated at once.
+func TestAttesterServesVerifiedWhenEvidenceIsRefused(t *testing.T) {
+	api := &fakeAPI{instances: `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA","nonces":["n1"]}],"nonce_expires_in":60}`,
+		evidence: `{"evidence":[{"instance_id":"a"},{"instance_id":"c"}]}`}
+	clock := captureTime()
+	now := func() time.Time { return clock }
+	verifier := &stubVerifier{accept: map[string]bool{"a": true, "c": true}, now: now}
+	att := newAttester(t, api, verifier, now)
+	ctx := context.Background()
+	_, err := att.Take(ctx, "chute-1")
+	require.NoError(t, err)
+
+	api.instances = `{"instances":[{"instance_id":"c","e2e_pubkey":"pkC","nonces":["n7"]},` +
+		`{"instance_id":"a","e2e_pubkey":"pkA","nonces":["n2"]}],"nonce_expires_in":60}`
+	api.evidenceErr = chutes.StatusError(http.StatusTooManyRequests, 5*time.Minute)
+	clock = clock.Add(time.Minute)
+	served, err := att.Take(ctx, "chute-1")
+	require.NoError(t, err)
+	require.Equal(t, "a", served.InstanceID, "the new instance is unverified, the old one still serves")
+	require.Len(t, api.calls, 4)
+
+	// The API said when to come back: until then only the instances are read.
+	clock = clock.Add(4 * time.Minute)
+	_, err = att.Take(ctx, "chute-1")
+	require.NoError(t, err)
+	require.Len(t, api.calls, 5)
+
+	api.evidenceErr = nil
+	clock = clock.Add(2 * time.Minute)
+	served, err = att.Take(ctx, "chute-1")
+	require.NoError(t, err)
+	require.Equal(t, "c", served.InstanceID)
+	require.Equal(t, int32(2), verifier.calls.Load())
+}
+
+// With nothing verified a refused evidence read fails closed under its own reason, also while it is not retried.
+func TestAttesterEvidenceRefusedWithNothingVerified(t *testing.T) {
+	api := &fakeAPI{instances: `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA","nonces":["n1"]}],"nonce_expires_in":60}`,
+		evidence:    `{"evidence":[{"instance_id":"a"}]}`,
+		evidenceErr: chutes.StatusError(http.StatusTooManyRequests, 0)}
+	clock := captureTime()
+	now := func() time.Time { return clock }
+	att := newAttester(t, api, &stubVerifier{accept: map[string]bool{"a": true}, now: now}, now)
+	ctx := context.Background()
+	_, err := att.Take(ctx, "chute-1")
+	require.Equal(t, "evidence_http_429", upstream.Reason(err))
+	require.Len(t, api.calls, 2)
+
+	clock = clock.Add(30 * time.Second)
+	_, err = att.Take(ctx, "chute-1")
+	require.ErrorIs(t, err, upstream.ErrNoAttestedInstance)
+	require.Equal(t, "evidence_http_429", upstream.Reason(err))
+	require.Len(t, api.calls, 3, "the instances are read, the evidence is left alone for a minute")
+
+	api.evidenceErr = nil
+	clock = clock.Add(time.Minute)
+	_, err = att.Take(ctx, "chute-1")
+	require.NoError(t, err)
+}
+
+// A listed instance the evidence leaves out is remembered as rejected like one that failed a check.
+func TestAttesterRemembersAnInstanceWithoutEvidence(t *testing.T) {
+	api := &fakeAPI{instances: `{"instances":[{"instance_id":"a","e2e_pubkey":"pkA","nonces":["n1"]}],"nonce_expires_in":60}`,
+		evidence: `{"evidence":[]}`}
+	clock := captureTime()
+	now := func() time.Time { return clock }
+	att := newAttester(t, api, &stubVerifier{now: now}, now)
+	_, err := att.Take(context.Background(), "chute-1")
+	require.ErrorIs(t, err, upstream.ErrNoAttestedInstance)
+	require.Equal(t, "none_verified_no_evidence", upstream.Reason(err))
+	clock = clock.Add(time.Minute)
+	_, err = att.Take(context.Background(), "chute-1")
+	require.Equal(t, "none_verified_no_evidence", upstream.Reason(err))
+	require.Len(t, api.calls, 3)
+}
+
 func signedBody(t *testing.T, ev chutes.Evidence, quoteFields map[string]string) chutes.Evidence {
 	t.Helper()
 	var body map[string]any

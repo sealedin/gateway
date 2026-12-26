@@ -21,7 +21,7 @@ const (
 	// OperatorReply bounds the work behind one operator route that walks the gateway's keys or spend: under the write
 	// timeout of the identity's listener (a test holds it there), so a long read or pass answers, never a torn reply.
 	OperatorReply = 7 * time.Second
-	// UpstreamReattest is how often the egress attests an upstream instance again; the egress itself reads it from its
-	// measured policies, which a test holds to this value.
+	// UpstreamReattest is how often the egress attests a NEAR AI model again; the egress itself reads it from that
+	// measured policy, which a test holds to this value. A Chutes instance is attested once per E2EE key.
 	UpstreamReattest = 15 * time.Minute
 )

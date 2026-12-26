@@ -46,12 +46,11 @@ type Evidence struct {
 	AttestedBody string            `json:"attested_body"`
 }
 
-// Verified is an instance whose evidence passed every check at VerifiedAt.
+// Verified is an instance whose evidence passed every check at VerifiedAt, with the E2EE key that evidence is bound to.
 type Verified struct {
 	InstanceID string
 	Pubkey     string
 	VerifiedAt time.Time
-	ExpiresAt  time.Time // the NRAS verdict expiry
 }
 
 // ErrBinding is returned when the evidence is genuine but not bound to the nonce and key it was requested for.
@@ -124,11 +123,10 @@ func (v *Verifier) Verify(ctx context.Context, ev Evidence, nonceHex, pubkeyB64 
 	if subtle.ConstantTimeCompare(want[:], gpuNonce[:]) != 1 {
 		return nil, failed("e2e_key_binding", fmt.Errorf("%w: REPORT_DATA[0:32] is not SHA256(nonce || e2e_pubkey)", ErrBinding))
 	}
-	verdict, err := v.checkGPUs(ctx, ev, gpuNonce)
-	if err != nil {
+	if _, err = v.checkGPUs(ctx, ev, gpuNonce); err != nil {
 		return nil, failed("gpu", err)
 	}
-	return &Verified{InstanceID: ev.InstanceID, Pubkey: pubkeyB64, VerifiedAt: v.now(), ExpiresAt: verdict.ExpiresAt}, nil
+	return &Verified{InstanceID: ev.InstanceID, Pubkey: pubkeyB64, VerifiedAt: v.now()}, nil
 }
 
 // checkSignature verifies the proxy's RSA PKCS1v15 signature over attested_body, which must carry our nonce and evidence.

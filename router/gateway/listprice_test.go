@@ -452,7 +452,7 @@ func TestCatalogLimitsAreTheEnforcedOnes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, got.RequestBodyBytes, mib<<20)
 
-	for _, name := range []string{"policy.yaml", "nearai-policy.yaml"} {
+	for _, name := range []string{"nearai-policy.yaml"} {
 		var policy struct {
 			ReattestInterval time.Duration `yaml:"reattest_interval"`
 		}

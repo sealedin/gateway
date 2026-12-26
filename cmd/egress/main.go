@@ -111,15 +111,11 @@ func wire(policyPath, nearAIPath, apiKey, nearAIKey string, logger *slog.Logger)
 		Policy: policy.Upstream,
 		Now:    time.Now,
 	}
-	attester, err := chutes.NewAttester(policy.Hosts.API, apiKey, newClient(verifierTimeout), verifier,
-		policy.ReattestInterval, logger)
-	if err != nil {
-		return nil, err
-	}
+	attester := chutes.NewAttester(policy.Hosts.API, apiKey, newClient(verifierTimeout), verifier, logger)
 	catalog := chutes.NewCatalog(policy.Hosts.Catalog, newClient(verifierTimeout))
 	provider := chutes.NewProvider(policy.Hosts.API, apiKey, newClient(upstreamTimeout), catalog, attester)
 	logger.Info("egress policy loaded", "provider", policy.Provider, "api", policy.Hosts.API,
-		"reattest_interval", policy.ReattestInterval, "images", len(policy.Upstream.TDX.Images))
+		"images", len(policy.Upstream.TDX.Images))
 	nearAI, err := wireNearAI(nearAIPath, nearAIKey, verifier.TDX, verifier.NRAS, logger)
 	if err != nil {
 		return nil, err
