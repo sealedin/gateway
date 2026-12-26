@@ -160,7 +160,8 @@ func (v *Verifier) checkSignature(ev Evidence, nonceHex string) (*x509.Certifica
 		Evidence struct {
 			TDXQuote *string `json:"tdx_quote"`
 			Quote    *string `json:"quote"` // what newer instances call tdx_quote; pointers tell absent from empty
-			GPUs     string  `json:"nvtrust_evidence"`
+			NVTrust  *string `json:"nvtrust_evidence"`
+			GPUs     *string `json:"gpu_evidence"` // what newer instances call nvtrust_evidence
 		} `json:"evidence"`
 	}
 	if err = json.Unmarshal(body, &attested); err != nil {
@@ -173,8 +174,7 @@ func (v *Verifier) checkSignature(ev Evidence, nonceHex string) (*x509.Certifica
 		return nil, failed("signed_quote", fmt.Errorf("%w: quote differs from the signed attested_body", ErrBinding))
 	}
 	// The unsigned gpu_evidence sibling is what gets verified; it must be the copy the proxy signed.
-	var signedGPUs []nvidia.Evidence
-	if err = json.Unmarshal([]byte(attested.Evidence.GPUs), &signedGPUs); err != nil || !slices.Equal(signedGPUs, ev.GPUEvidence) {
+	if !signedGPUsMatch(ev.GPUEvidence, attested.Evidence.NVTrust, attested.Evidence.GPUs) {
 		return nil, failed("signed_gpu_evidence", fmt.Errorf("%w: gpu evidence differs from the signed attested_body", ErrBinding))
 	}
 	return cert, nil
@@ -188,6 +188,22 @@ func signedQuoteMatches(quote string, signed ...*string) bool {
 			continue
 		}
 		if *s != quote {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// signedGPUsMatch requires at least one signed copy of the GPU evidence and every signed copy to be the one verified.
+func signedGPUsMatch(gpus []nvidia.Evidence, signed ...*string) bool {
+	found := false
+	for _, s := range signed {
+		if s == nil {
+			continue
+		}
+		var copied []nvidia.Evidence
+		if err := json.Unmarshal([]byte(*s), &copied); err != nil || !slices.Equal(copied, gpus) {
 			return false
 		}
 		found = true

@@ -598,13 +598,20 @@ func TestAttesterRemembersAnInstanceWithoutEvidence(t *testing.T) {
 
 func signedBody(t *testing.T, ev chutes.Evidence, quoteFields map[string]string) chutes.Evidence {
 	t.Helper()
+	return resignedBody(t, ev, []string{"tdx_quote", "quote"}, quoteFields)
+}
+
+// resignedBody replaces the named fields of the signed evidence by set and signs the body anew.
+func resignedBody(t *testing.T, ev chutes.Evidence, drop []string, set map[string]string) chutes.Evidence {
+	t.Helper()
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(mustDecode(t, ev.AttestedBody), &body))
 	evidence, ok := body["evidence"].(map[string]any)
 	require.True(t, ok)
-	delete(evidence, "tdx_quote")
-	delete(evidence, "quote")
-	for name, value := range quoteFields {
+	for _, name := range drop {
+		delete(evidence, name)
+	}
+	for name, value := range set {
 		evidence[name] = value
 	}
 	raw, err := json.Marshal(body)
@@ -657,6 +664,43 @@ func TestVerifyRejectsUnsignedGPUEvidence(t *testing.T) {
 	var failedCheck *chutes.CheckError
 	require.ErrorAs(t, err, &failedCheck)
 	require.Equal(t, "signed_gpu_evidence", failedCheck.Check)
+}
+
+// The signed GPU evidence may sit under either name too: newer instances sign gpu_evidence, older nvtrust_evidence.
+func TestVerifySignedGPUEvidenceField(t *testing.T) {
+	f := loadFixture(t, "blackwell")
+	signed, err := json.Marshal(f.Evidence.GPUEvidence)
+	require.NoError(t, err)
+	tampered := append([]nvidia.Evidence(nil), f.Evidence.GPUEvidence...)
+	tampered[0].Arch = "HOPPER"
+	otherRaw, err := json.Marshal(tampered)
+	require.NoError(t, err)
+	gpus, other := string(signed), string(otherRaw)
+	const passed, differs = "REPORT_DATA[32:64]", "gpu evidence differs"
+	tests := []struct {
+		name    string
+		fields  map[string]string
+		wantErr string
+	}{
+		{"only nvtrust_evidence", map[string]string{"nvtrust_evidence": gpus}, passed},
+		{"only gpu_evidence", map[string]string{"gpu_evidence": gpus}, passed},
+		{"both equal", map[string]string{"nvtrust_evidence": gpus, "gpu_evidence": gpus}, passed},
+		{"both differ, gpu_evidence is the other", map[string]string{"nvtrust_evidence": gpus, "gpu_evidence": other}, differs},
+		{"both differ, nvtrust_evidence is the other", map[string]string{"nvtrust_evidence": other, "gpu_evidence": gpus}, differs},
+		{"only gpu_evidence, not the verified one", map[string]string{"gpu_evidence": other}, differs},
+		{"not a list", map[string]string{"gpu_evidence": "{"}, differs},
+		{"neither", map[string]string{}, differs},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var ok atomic.Int32
+			ok.Store(http.StatusOK)
+			ev := resignedBody(t, f.Evidence, []string{"nvtrust_evidence", "gpu_evidence"}, tt.fields)
+			_, verifyErr := fixtureVerifier(t, "blackwell", &ok).Verify(context.Background(), ev, f.Nonce, "unknown-key")
+			require.ErrorIs(t, verifyErr, chutes.ErrBinding)
+			require.ErrorContains(t, verifyErr, tt.wantErr)
+		})
+	}
 }
 
 type stubQuote struct{ report *tdx.Report }
