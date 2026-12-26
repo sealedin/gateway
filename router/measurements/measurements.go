@@ -20,6 +20,9 @@ const (
 	SourceURL = "https://api.chutes.ai/servers/tee/measurements"
 	// MinVersion is the oldest guest release whose entries the sync reads.
 	MinVersion = "1.4.0"
+	// WorkloadVersion is the first guest release that binds the workload into the report data: a pinned image of it
+	// or of a later one must say so, and an earlier one must not (tdx.Image.Workload).
+	WorkloadVersion = "1.6.0"
 	// MaxListBytes caps the reply; the list was 70791 bytes on 2026-11-05.
 	MaxListBytes = 4 << 20
 
@@ -30,7 +33,7 @@ var (
 	// ErrUnknownMRTD refuses a list naming firmware the policy does not pin.
 	ErrUnknownMRTD = errors.New("MRTD not in the policy: new firmware needs a governance review")
 	// ErrNewImage refuses a list naming a guest image the policy does not pin.
-	ErrNewImage = errors.New("RTMR1-3 not in the policy: a new guest image needs a governance review")
+	ErrNewImage = errors.New("RTMR1-3 not in the policy with this workload flag: a new guest image needs a governance review")
 
 	measurementHex = regexp.MustCompile(`^[0-9a-f]{96}$`)
 	versionShape   = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -84,6 +87,10 @@ func review(policy tdx.Policy, entries []Entry) ([]Added, error) {
 	if err != nil {
 		return nil, err
 	}
+	workload, err := parseVersion(WorkloadVersion)
+	if err != nil {
+		return nil, err
+	}
 	var refusals []error
 	sources := map[string][]string{}
 	for _, e := range entries {
@@ -100,12 +107,13 @@ func review(policy tdx.Policy, entries []Entry) ([]Added, error) {
 		if valuesErr != nil {
 			return nil, valuesErr
 		}
+		values.image.Workload = slices.Compare(version, workload) >= 0
 		if !slices.Contains(policy.MRTD, values.mrtd) {
 			refusals = append(refusals, fmt.Errorf("%w: %s: %s", ErrUnknownMRTD, label, values.mrtd))
 		}
 		if !slices.Contains(policy.Images, values.image) {
-			refusals = append(refusals, fmt.Errorf("%w: %s: rtmr1 %s rtmr2 %s rtmr3 %s", ErrNewImage, label,
-				values.image.RTMR1, values.image.RTMR2, values.image.RTMR3))
+			refusals = append(refusals, fmt.Errorf("%w: %s: rtmr1 %s rtmr2 %s rtmr3 %s workload %t", ErrNewImage, label,
+				values.image.RTMR1, values.image.RTMR2, values.image.RTMR3, values.image.Workload))
 		}
 		if !slices.Contains(policy.RTMR0, values.rtmr0) {
 			sources[values.rtmr0] = append(sources[values.rtmr0], label)

@@ -81,15 +81,20 @@ tdx:
       rtmr3: 9617be835beac8c62093a9db424f015f3e12651235d0101c112729e7225b7a70836a184dee0b45f28cd190f1871afe6e
     # sek8s 1.6.0, 1.6.1 and 1.6.2, added on 2026-12-26 from api.chutes.ai/servers/tee/measurements after the fleet began
     # moving to them; each tuple was also read from the quote of a live instance of a chute in the catalog.
+    # From 1.6.0 the guest binds the workload into the report data (workload: true): the image digest, the chute and
+    # launch config ids and the GPU and NVSwitch evidence, next to the nonce and the E2EE key.
     - rtmr1: d715721abacf639b21cdbebc48eec7872b0969938c40d542c005a964aa8ed4a1efa7ed88326413c2158a45758ec30c54
       rtmr2: bf258939c66258bd1f3174da42ca6fe306fa392864da1f95ab3f0efa444b2f3e28b253e5f5edcce3026104e458929431
       rtmr3: 6656c2baad6ae4191f0cd49449da57c9eb1dd1247a7b2c405b6a749cd05bc90fd8ed2fd64e6d7c591cc8011582101431
+      workload: true
     - rtmr1: d715721abacf639b21cdbebc48eec7872b0969938c40d542c005a964aa8ed4a1efa7ed88326413c2158a45758ec30c54
       rtmr2: 2ffd2cb173ce25b71f940eafc0eff4bfd7dbc9ec9a97b4e5bfa804b2261977afad8857d94eecf7f2d6589d6d7349b8e9
       rtmr3: 5d0daee83876c6e9028ae83e47c2941d23591c6f9d8c2ea7a4f5fe2b47e76cfd7275edce9b7de53cb3c21bef0913b7d7
+      workload: true
     - rtmr1: d715721abacf639b21cdbebc48eec7872b0969938c40d542c005a964aa8ed4a1efa7ed88326413c2158a45758ec30c54
       rtmr2: 118969d210afebb40eb2cc46147e204a3f6dd441abc95a22225bf57c06807b84aa5ab95f3afafc7ebc982a4e7d33b0b7
       rtmr3: b4882bb2531ff7f6a7834b7b8b2868c6d6871e638bb7be0564f7cd3b52b6ed3feb6e5dc0c62f36d10739879d98ba0e9f
+      workload: true
   # TD attributes (SEPT_VE_DISABLE only, no DEBUG) and XFAM, uniform across the fleet.
   td_attributes: "0000001000000000"
   xfam: e702060000000000
