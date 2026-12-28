@@ -1,6 +1,7 @@
 package nearai_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -135,15 +136,19 @@ type stubWorld struct {
 	fetches  int
 	fetchErr error
 	nonce    string
+	model    string // the model the reports were last asked for
+	options  sdk.FetchOptions
 }
 
-func (w *stubWorld) FetchModelAttestations(context.Context, string, sdk.FetchOptions) (sdk.FetchedModelAttestations, error) {
+func (w *stubWorld) FetchModelAttestations(_ context.Context, asked string, o sdk.FetchOptions) (sdk.FetchedModelAttestations, error) {
 	w.fetches++
+	w.model, w.options = asked, o
 	if w.fetchErr != nil {
 		return sdk.FetchedModelAttestations{}, w.fetchErr
 	}
 	w.nonce = strings.Repeat("ab", 32)
-	out := sdk.FetchedModelAttestations{ClientBinding: sdk.ClientBinding{Nonce: w.nonce}}
+	out := sdk.FetchedModelAttestations{ClientBinding: sdk.ClientBinding{Nonce: w.nonce, ModelName: asked, KeyMode: o.KeyMode,
+		SigningAlgo: o.SigningAlgo}}
 	for i, e := range w.enclaves {
 		events, _ := e.events()
 		log, err := json.Marshal(events)
@@ -152,7 +157,7 @@ func (w *stubWorld) FetchModelAttestations(context.Context, string, sdk.FetchOpt
 		}
 		a := sdk.Attestation{Nonce: w.nonce, IntelQuote: hex.EncodeToString([]byte{byte(i)}), EventLog: log, AppCompose: compose,
 			Signer:           sdk.SigningIdentity{SigningAlgo: sdk.Ed25519, SigningAddress: hex.EncodeToString(e.pub)},
-			SigningPublicKey: hex.EncodeToString(e.pub), ModelName: e.served}
+			SigningPublicKey: hex.EncodeToString(e.pub), ModelName: cmp.Or(e.served, asked), KeyMode: o.KeyMode}
 		if !e.noGPU {
 			payload := `{"nonce":"` + w.nonce + `","evidence_list":[{"arch":"HOPPER","certificate":"","evidence":""}]}`
 			a.NvidiaPayload = &payload
@@ -180,7 +185,11 @@ func (w *stubWorld) Verify(_ context.Context, raw []byte) (*tdx.Report, error) {
 	composeHash := sha256.Sum256([]byte(compose))
 	r.MRConfigID[0] = 1
 	copy(r.MRConfigID[1:], composeHash[:])
-	copy(r.ReportData[:32], e.pub)
+	// The quote binds a process key with the model it serves, as the SDK computes it for the "ephemeral" key mode.
+	bound := append([]byte("nearai-ephemeral-ed25519-model-key-v1\x00"), e.pub...)
+	bound = append(binary.BigEndian.AppendUint32(bound, uint32(len(w.model))), w.model...)
+	binding := sha256.Sum256(append(bound, 0))
+	copy(r.ReportData[:32], binding[:])
 	set(r.ReportData[32:], w.nonce)
 	return r, nil
 }
@@ -205,18 +214,21 @@ func attester(t *testing.T, w *stubWorld) *nearai.Attester {
 
 func TestAttesterAcceptsAndCaches(t *testing.T) {
 	p := measuredPolicy(t)
-	first := newEnclave(t, p)
-	second := *first
+	first, second := newEnclave(t, p), newEnclave(t, p)
 	second.guest = p.Guests[1]
-	w := &stubWorld{enclaves: []*enclave{first, &second}}
+	w := &stubWorld{enclaves: []*enclave{first, second}}
 	a := attester(t, w)
-	key, err := a.Key(t.Context(), model)
-	require.NoError(t, err)
-	require.Equal(t, sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: hex.EncodeToString(first.pub)}, key)
+	// Each process of a model holds a key of its own: every verified one is used, in turn.
+	for _, e := range []*enclave{first, second, first} {
+		key, err := a.Key(t.Context(), model)
+		require.NoError(t, err)
+		require.Equal(t, sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: hex.EncodeToString(e.pub)}, key)
+	}
+	require.Equal(t, "ephemeral", w.options.KeyMode, "the reports asked for are those of the process keys")
 	clock := time.Now()
 	nearai.SetClock(a, func() time.Time { return clock })
 	clock = clock.Add(24 * time.Hour)
-	_, err = a.Key(t.Context(), model)
+	_, err := a.Key(t.Context(), model)
 	require.NoError(t, err)
 	require.Equal(t, 1, w.fetches, "a model verified once is not attested again, however long ago that was")
 }
@@ -271,17 +283,12 @@ func TestAttesterRefuses(t *testing.T) {
 		{"other key service", func(_ *stubWorld, e *enclave) { e.kms = "beef" }, "key provider"},
 		{"no gpu evidence", func(_ *stubWorld, e *enclave) { e.noGPU = true }, "report 0"},
 		{"gpu refused", func(_ *stubWorld, e *enclave) { e.gpuErr = errors.New("nras") }, "report 0"},
-		{"another model's enclave", func(_ *stubWorld, e *enclave) { e.served = "org/other" }, "another model"},
+		{"another model's enclave", func(_ *stubWorld, e *enclave) { e.served = "org/other" }, "report 0"},
 		{"second enclave refused", func(w *stubWorld, e *enclave) {
 			other := *e
 			other.appID = strings.Repeat("11", 20)
 			w.enclaves = append(w.enclaves, &other)
 		}, "report 1"},
-		{"two keys", func(w *stubWorld, e *enclave) {
-			other := *e
-			other.pub, _, _ = ed25519.GenerateKey(nil)
-			w.enclaves = append(w.enclaves, &other)
-		}, "one model key"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -315,12 +322,13 @@ func provider(t *testing.T, handler http.HandlerFunc) *nearai.Provider {
 
 func TestInvokeSendsOnlyCiphertext(t *testing.T) {
 	var got struct {
-		path, auth, version, modelKey string
-		body                          map[string]json.RawMessage
+		path, auth, version, modelKey, keyMode string
+		body                                   map[string]json.RawMessage
 	}
 	p := provider(t, func(w http.ResponseWriter, r *http.Request) {
 		got.path, got.auth = r.URL.Path, r.Header.Get("Authorization")
 		got.version, got.modelKey = r.Header.Get("X-Encryption-Version"), r.Header.Get("X-Model-Pub-Key")
+		got.keyMode = r.Header.Get("X-Key-Mode")
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &got.body)
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -337,6 +345,7 @@ func TestInvokeSendsOnlyCiphertext(t *testing.T) {
 	require.Equal(t, "Bearer account-key", got.auth)
 	require.Equal(t, "4", got.version)
 	require.NotEmpty(t, got.modelKey)
+	require.Equal(t, "ephemeral", got.keyMode, "the key is a process's, and the request says so")
 	require.JSONEq(t, `"org/model"`, string(got.body["model"]))
 	require.JSONEq(t, `true`, string(got.body["stream"]))
 	require.Len(t, got.body, 3)

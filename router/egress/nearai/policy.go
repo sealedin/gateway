@@ -1,5 +1,6 @@
 // Package nearai forwards requests to NEAR AI Cloud model enclaves: every model report is verified against the measured
-// policy, then the request is encrypted to the attested model key, so the NEAR AI gateway relays only ciphertext.
+// policy, then the request is encrypted to the attested key of a process serving the model, so the NEAR AI gateway relays
+// only ciphertext.
 package nearai
 
 import (

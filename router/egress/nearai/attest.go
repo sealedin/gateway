@@ -22,9 +22,12 @@ import (
 const (
 	nonceSize = 32
 	// runtimeEvent is the dstack event type whose digest is recomputed from its payload; no other payload is authenticated.
-	runtimeEvent   = 0x08000001
-	runtimeRTMR    = 3
-	attestReason   = "attest" // the stats' word for a model whose attestation did not pass
+	runtimeEvent = 0x08000001
+	runtimeRTMR  = 3
+	attestReason = "attest" // the stats' word for a model whose attestation did not pass
+	// keyMode asks NEAR AI for the key of each process serving a model instead of the key the model's enclaves share,
+	// and marks a request as encrypted to one.
+	keyMode        = "ephemeral"
 	evidenceBudget = 2 * time.Minute
 	// recheckAfter is how old a verdict must be for a failed request to have the model attested again, so a run of
 	// failing requests costs one attestation a minute at most.
@@ -47,9 +50,9 @@ type reports interface {
 	FetchModelAttestations(ctx context.Context, model string, o sdk.FetchOptions) (sdk.FetchedModelAttestations, error)
 }
 
-// Attester keeps per model the key every report of that model vouched for. A model is attested once: the key is
-// released by the pinned key service to the pinned application only, so the verdict on it holds while this process
-// lives. A request that fails has the model attested again (Suspect), which is how a rotated key is noticed.
+// Attester keeps per model the keys its reports vouched for, one of each process serving it. A model is attested once:
+// a quote binds the key to its process, so the verdict on it holds while that process lives. A request that fails has
+// the model attested again (Suspect), which is how a process that left or came is noticed.
 type Attester struct {
 	api    reports
 	tdx    QuoteVerifier
@@ -63,7 +66,8 @@ type Attester struct {
 type modelState struct {
 	mu         sync.Mutex
 	refresh    upstream.Refresh
-	key        sdk.E2EEModelKey
+	keys       []sdk.E2EEModelKey
+	next       int // of keys, the one the next request is encrypted to
 	verifiedAt time.Time
 	suspect    bool // a request to the key failed: the next one attests the model again
 }
@@ -73,37 +77,45 @@ func NewAttester(api reports, quotes QuoteVerifier, gpu GPUVerifier, policy Poli
 	return &Attester{api: api, tdx: quotes, gpu: gpu, policy: policy, now: time.Now, log: log}
 }
 
-// Key returns the model key to encrypt a request to; it fails closed.
+// Key returns the key to encrypt a request to, each verified process of the model in turn; it fails closed.
 func (a *Attester) Key(ctx context.Context, model string) (sdk.E2EEModelKey, error) {
 	state := a.models.Get(model)
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if state.key.PublicKey != "" && !state.suspect {
-		return state.key, nil
+	if len(state.keys) > 0 && !state.suspect {
+		return state.turn(), nil
 	}
 	state.suspect = false
 	err := state.refresh.Run(ctx, a.now, evidenceBudget, model, func(ctx context.Context) error {
-		key, err := a.verify(ctx, model)
+		keys, err := a.verify(ctx, model)
 		if err != nil {
 			a.log.Warn("nearai: model rejected", "model", model, "err", err)
-			// Reports that could not be read say nothing against the key in use; reports that fail take it away.
+			// Reports that could not be read say nothing against the keys in use; reports that fail take them away.
 			if !errors.Is(err, errReports) {
-				state.key = sdk.E2EEModelKey{}
+				state.keys = nil
 			}
 			return upstream.WithReason(
 				fmt.Errorf("%w: %s: %w", upstream.ErrNoAttestedInstance, model, err), upstream.TransportReason(attestReason, err))
 		}
-		state.key, state.verifiedAt = key, a.now()
+		state.keys, state.verifiedAt = keys, a.now()
 		a.log.Info("nearai: model attested", "model", model)
 		return nil
 	})
-	if state.key.PublicKey != "" {
-		return state.key, nil
+	if len(state.keys) > 0 {
+		return state.turn(), nil
 	}
-	return state.key, err
+	return sdk.E2EEModelKey{}, err
 }
 
-// Suspect has the next request attest the model again, after a request encrypted to its key failed. A verdict younger
+// turn is the key of the next process in line.
+func (s *modelState) turn() sdk.E2EEModelKey {
+	s.next %= len(s.keys)
+	key := s.keys[s.next]
+	s.next++
+	return key
+}
+
+// Suspect has the next request attest the model again, after a request encrypted to one of its keys failed. A verdict younger
 // than recheckAfter is left alone, and so is one a running check is about to replace.
 func (a *Attester) Suspect(model string) {
 	state := a.models.Get(model)
@@ -111,23 +123,23 @@ func (a *Attester) Suspect(model string) {
 		return
 	}
 	defer state.mu.Unlock()
-	if state.key.PublicKey != "" && a.now().Sub(state.verifiedAt) >= recheckAfter {
+	if len(state.keys) > 0 && a.now().Sub(state.verifiedAt) >= recheckAfter {
 		state.suspect, state.verifiedAt = true, a.now()
 		a.log.Info("nearai: model to be attested again after a failed request", "model", model)
 	}
 }
 
-// verify requires every report of the model to pass and to vouch for one key: the gateway may send a request encrypted
-// to that key to any enclave holding it, so one refused enclave refuses the model.
-func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, error) {
-	fetched, err := a.api.FetchModelAttestations(ctx, model, sdk.FetchOptions{SigningAlgo: sdk.Ed25519})
+// verify returns the key of every process serving the model. Every report has to pass, so one refused enclave refuses
+// the model: each quote binds its key to the model's name, and the SDK refuses a report that is for another model.
+func (a *Attester) verify(ctx context.Context, model string) ([]sdk.E2EEModelKey, error) {
+	fetched, err := a.api.FetchModelAttestations(ctx, model, sdk.FetchOptions{SigningAlgo: sdk.Ed25519, KeyMode: keyMode})
 	if err != nil {
-		return sdk.E2EEModelKey{}, fmt.Errorf("%w: %w", errReports, err)
+		return nil, fmt.Errorf("%w: %w", errReports, err)
 	}
 	if len(fetched.Attestations) == 0 {
-		return sdk.E2EEModelKey{}, errors.New("nearai: no model report")
+		return nil, errors.New("nearai: no model report")
 	}
-	var key string
+	var keys []sdk.E2EEModelKey
 	for i, report := range fetched.Attestations {
 		// quoted says the report's hardware evidence was an Intel quote, which only our quote step accepts; an AMD
 		// SEV-SNP report is verified by the SDK and never reaches it.
@@ -142,21 +154,21 @@ func (a *Attester) verify(ctx context.Context, model string) (sdk.E2EEModelKey, 
 		}
 		verified, verifyErr := sdk.VerifyModelAttestation(ctx, report, fetched.ClientBinding, options)
 		if verifyErr != nil {
-			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: %w", i, verifyErr)
+			return nil, fmt.Errorf("nearai: report %d: %w", i, verifyErr)
 		}
 		verifyErr = a.policy.checkDeployment(quoted, report, verified.Deployment.RuntimeMeasurements)
 		if verifyErr != nil {
-			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: %w", i, verifyErr)
+			return nil, fmt.Errorf("nearai: report %d: %w", i, verifyErr)
 		}
-		if verified.SigningPublicKey == "" || (key != "" && verified.SigningPublicKey != key) {
-			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: reports do not vouch for one model key", i)
+		if verified.SigningPublicKey == "" || verified.ModelName != model {
+			return nil, fmt.Errorf("nearai: report %d: it vouches for no key of this model", i)
 		}
-		if verified.ModelName != "" && verified.ModelName != model {
-			return sdk.E2EEModelKey{}, fmt.Errorf("nearai: report %d: it is for another model", i)
+		key := sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: verified.SigningPublicKey}
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
 		}
-		key = verified.SigningPublicKey
 	}
-	return sdk.E2EEModelKey{SigningAlgo: sdk.Ed25519, PublicKey: key}, nil
+	return keys, nil
 }
 
 var errReports = errors.New("nearai: reports unread")
