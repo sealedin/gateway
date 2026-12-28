@@ -1302,7 +1302,7 @@
         ],
         "responses": {
           "200": {
-            "description": "period, totals, by_model, by_key, by_day and upstream (calls, failures, failovers, time to first token, duration, output speed; absent when the egress does not answer). Aggregates only",
+            "description": "period, totals, by_model, by_key, by_day and upstream (calls, failures, failovers, time to first token, duration, output speed; absent when the egress does not answer). Aggregates only, but for upstream's bodies: the first 512 bytes of what the upstreams answered the last failed calls with",
             "content": {
               "application/json": {
                 "schema": {

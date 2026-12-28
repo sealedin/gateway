@@ -135,11 +135,14 @@ func TestMuxSumsItsUpstreamCalls(t *testing.T) {
 	}
 	up.reply = &upstream.Reply{ContentType: "text/event-stream", Body: io.NopCloser(strings.NewReader(stream))}
 	post(streamBody)
-	up.reply, up.err = nil, &upstream.Error{Status: http.StatusBadGateway}
-	post(plainBody)
+	up.reply, up.err = nil, fmt.Errorf("wrapped: %w", upstream.Refused(http.StatusBadGateway, http.Header{"Retry-After": []string{"7"}},
+		[]byte(`{"error":"no capacity"}`), "withheld"))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(plainBody)))
+	require.NotContains(t, rec.Body.String(), "no capacity", "the client's answer stays the egress's own words")
 	post(`{"model":"org/not-measured"}`)
 
-	rec := httptest.NewRecorder()
+	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, callstats.Route, nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 	var snapshot callstats.Snapshot
@@ -151,6 +154,10 @@ func TestMuxSumsItsUpstreamCalls(t *testing.T) {
 	require.Equal(t, int64(2), entry.Calls)
 	require.Equal(t, int64(1), entry.Failed)
 	require.Equal(t, map[string]int64{"200": 1, "502": 1}, entry.Statuses)
+	require.Len(t, entry.Bodies, 1)
+	require.Equal(t, "502", entry.Bodies[0].Status)
+	require.JSONEq(t, `{"error":"no capacity"}`, entry.Bodies[0].Body)
+	require.Equal(t, "7", entry.Bodies[0].RetryAfter)
 	require.Equal(t, int64(2), entry.FailedOver)
 	require.Equal(t, int64(2), entry.SlowStarts)
 	require.Equal(t, int64(1), entry.FirstToken.Count())

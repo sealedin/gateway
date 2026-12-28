@@ -78,9 +78,11 @@ func NewProvider(api, apiKey string, client *http.Client, attester *Attester) *P
 func (p *Provider) refused(model string, resp *http.Response) error {
 	defer func() { _ = resp.Body.Close() }()
 	p.attester.Suspect(model)
-	// Withheld from the error, which is logged: only the size of what the gateway answered.
-	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, maxReply))
-	return &upstream.Error{Status: resp.StatusCode, Detail: fmt.Sprintf("withheld, %d bytes", n)}
+	// Withheld from the error's text, which is logged: only the size of what the gateway answered. The start of the
+	// answer rides beside it for the operator's stats.
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, upstream.MaxErrorBody))
+	rest, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, maxReply))
+	return upstream.Refused(resp.StatusCode, resp.Header, head, fmt.Sprintf("withheld, %d bytes", int64(len(head))+rest))
 }
 
 // Invoke encrypts body to the model's verified key and returns the decrypted reply.

@@ -1,5 +1,6 @@
 // Package callstats sums the egress's upstream calls per UTC day, catalog id and provider: counts and timings, nothing
-// of a request, a reply or a key. The egress records; the identity reads the sums for the operator's stats.
+// of a request, a served reply or a key. Of a failed call it keeps the start of what the upstream answered, for the
+// operator to tell why. The egress records; the identity reads the sums for the operator's stats.
 package callstats
 
 import (
@@ -9,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -25,6 +27,8 @@ const (
 	// keptDays is how many UTC days the sums cover: a week to report and the day it is read on.
 	keptDays     = 8
 	maxReplySize = 4 << 20
+	// keptBodies is how many answers of failed calls a Sums holds: the last distinct ones.
+	keptBodies = 3
 )
 
 // boundsMS are the upper bounds of the timing buckets, in milliseconds; one more bucket takes the rest.
@@ -37,6 +41,8 @@ type Call struct {
 	Model, Provider  string
 	Status           string // StatusOK, or what ended the call
 	Reason           string // a failure's fixed word, when its source names one
+	Body             string // the start of what the upstream answered a failed call with, already bounded
+	RetryAfter       string // that answer's Retry-After header
 	Stream           bool
 	Skipped          int // members of the class tried before the one the call ended on
 	SlowStarts       int // those of them left for not starting in time
@@ -113,14 +119,23 @@ func (t *Timing) Quantile(bounds []int64, q float64) int64 {
 	return lower
 }
 
+// FailedReply is what an upstream answered a failed call with. It may quote the request: it is for the operator alone.
+type FailedReply struct {
+	At         time.Time `json:"at"` // when the last call with this answer ended, to the second
+	Status     string    `json:"status"`
+	Body       string    `json:"body"`
+	RetryAfter string    `json:"retry_after,omitempty"`
+}
+
 // Sums is what a set of calls adds up to.
 type Sums struct {
 	Calls      int64            `json:"calls"`
-	Failed     int64            `json:"failed"`      // every end but StatusOK and StatusClientGone
-	Statuses   map[string]int64 `json:"statuses"`    // calls by how they ended
-	Reasons    map[string]int64 `json:"reasons"`     // failed calls by the word their source gave them, where it gave one
-	FailedOver int64            `json:"failed_over"` // calls that went past the first member of their class
-	SlowStarts int64            `json:"slow_starts"` // members left for not starting a stream in time
+	Failed     int64            `json:"failed"`           // every end but StatusOK and StatusClientGone
+	Statuses   map[string]int64 `json:"statuses"`         // calls by how they ended
+	Reasons    map[string]int64 `json:"reasons"`          // failed calls by the word their source gave them, where it gave one
+	Bodies     []FailedReply    `json:"bodies,omitempty"` // the last keptBodies distinct answers of failed calls, oldest first
+	FailedOver int64            `json:"failed_over"`      // calls that went past the first member of their class
+	SlowStarts int64            `json:"slow_starts"`      // members left for not starting a stream in time
 	// FirstToken is a stream's time from its arrival at the egress to the first byte of its reply, attestation and
 	// members tried before included; UpstreamFirstToken is the answering member's own, from the request leaving.
 	FirstToken         Timing `json:"first_token"`
@@ -147,6 +162,9 @@ func (s *Sums) record(c Call) {
 			}
 			s.Reasons[c.Reason]++
 		}
+		if c.Body != "" || c.RetryAfter != "" {
+			s.keep(FailedReply{At: c.End.UTC().Truncate(time.Second), Status: c.Status, Body: c.Body, RetryAfter: c.RetryAfter})
+		}
 	}
 	if c.Skipped > 0 {
 		s.FailedOver++
@@ -170,6 +188,24 @@ func (s *Sums) record(c Call) {
 	}
 }
 
+// keep adds reply to the answers held: one with the same status and body is kept once, at its later time, and past
+// keptBodies the oldest leaves.
+func (s *Sums) keep(reply FailedReply) {
+	same := slices.IndexFunc(s.Bodies, func(have FailedReply) bool { return have.Status == reply.Status && have.Body == reply.Body })
+	switch {
+	case same < 0:
+		s.Bodies = append(s.Bodies, reply)
+	case reply.At.After(s.Bodies[same].At):
+		s.Bodies[same] = reply
+	default:
+		return
+	}
+	slices.SortStableFunc(s.Bodies, func(x, y FailedReply) int { return x.At.Compare(y.At) })
+	if len(s.Bodies) > keptBodies {
+		s.Bodies = slices.Clone(s.Bodies[len(s.Bodies)-keptBodies:])
+	}
+}
+
 // Add adds other to s.
 func (s *Sums) Add(other Sums) {
 	s.Calls += other.Calls
@@ -185,6 +221,9 @@ func (s *Sums) Add(other Sums) {
 			s.Reasons = map[string]int64{}
 		}
 		s.Reasons[reason] += n
+	}
+	for _, reply := range other.Bodies {
+		s.keep(reply)
 	}
 	s.FailedOver += other.FailedOver
 	s.SlowStarts += other.SlowStarts

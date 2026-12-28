@@ -66,6 +66,47 @@ func TestRecorderSumsByDayModelAndProvider(t *testing.T) {
 	require.Equal(t, int64(700), near.Total.SumMS)
 }
 
+// The last three distinct answers of failed calls are kept, each with its status and the time it was last seen.
+func TestSumsKeepTheLastDistinctBodiesOfFailedCalls(t *testing.T) {
+	t.Parallel()
+	r := callstats.NewRecorder(at(1, 0))
+	failed := func(ms int, status, body, retryAfter string) {
+		r.Record(callstats.Call{Model: "m", Provider: "p", Status: status, Body: body, RetryAfter: retryAfter, Start: at(1, 0),
+			End: at(1, ms)})
+	}
+	failed(1000, "429", "busy", "")
+	failed(2000, "500", "boom", "")
+	failed(3000, "429", "busy", "30")
+	failed(4000, "502", "", "")
+	r.Record(callstats.Call{Model: "m", Provider: "p", Status: callstats.StatusOK, Body: "served", Start: at(1, 0), End: at(1, 5000)})
+	entry := find(t, r.Snapshot(), "2026-12-01", "m", "p")
+	require.Equal(t, []callstats.FailedReply{
+		{At: at(1, 2000), Status: "500", Body: "boom"},
+		{At: at(1, 3000), Status: "429", Body: "busy", RetryAfter: "30"},
+	}, entry.Bodies, "a repeated answer is kept once, at its last time; a call without an answer or a served one adds none")
+
+	failed(6000, "503", "down", "")
+	failed(7000, "404", "gone", "")
+	entry = find(t, r.Snapshot(), "2026-12-01", "m", "p")
+	require.Equal(t, []string{"busy", "down", "gone"}, bodies(entry.Sums), "the oldest leaves")
+
+	other := callstats.Sums{Bodies: []callstats.FailedReply{{At: at(1, 6500), Status: "500", Body: "between"},
+		{At: at(1, 100), Status: "500", Body: "old"}}}
+	var sum callstats.Sums
+	sum.Add(other)
+	sum.Add(entry.Sums)
+	require.Equal(t, []string{"down", "between", "gone"}, bodies(sum), "a sum keeps the last three by time")
+	require.Len(t, entry.Bodies, 3, "adding does not change what was added")
+}
+
+func bodies(sums callstats.Sums) []string {
+	out := []string{}
+	for _, reply := range sums.Bodies {
+		out = append(out, reply.Body)
+	}
+	return out
+}
+
 func TestRecorderKeepsEightDays(t *testing.T) {
 	t.Parallel()
 	r := callstats.NewRecorder(at(1, 0))
@@ -110,6 +151,7 @@ func TestFetchReadsWhatTheHandlerServes(t *testing.T) {
 	r := callstats.NewRecorder(at(1, 0))
 	r.Record(callstats.Call{Model: "m", Provider: "p", Status: callstats.StatusOK, Stream: true, Start: at(1, 0),
 		Sent: at(1, 10), FirstByte: at(1, 150), End: at(1, 900), CompletionTokens: new(7)})
+	r.Record(callstats.Call{Model: "m", Provider: "p", Status: "429", Body: "busy", RetryAfter: "5", Start: at(1, 0), End: at(1, 950)})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+callstats.Route, r.Handler())
 	srv := httptest.NewServer(mux)

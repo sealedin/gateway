@@ -109,13 +109,13 @@ func (p *Provider) send(ctx context.Context, target Target, path string, stream 
 		defer func() { _ = resp.Body.Close() }()
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, maxLine))
 		text, reason := refusalDetail(detail)
-		return nil, upstream.WithReason(&upstream.Error{Status: resp.StatusCode, Detail: text}, reason)
+		return nil, upstream.WithReason(upstream.Refused(resp.StatusCode, resp.Header, detail, text), reason)
 	}
 	return resp, nil
 }
 
-// refusalDetail names the refusals an operator acts on, each with its word for the stats, and withholds the rest: an
-// instance may quote the prompt.
+// refusalDetail names the refusals an operator acts on, each with its word for the stats, and withholds the rest from
+// the error's text, which is logged: an instance may quote the prompt.
 func refusalDetail(raw []byte) (string, string) {
 	switch {
 	case bytes.Contains(raw, []byte("maximum capacity")):

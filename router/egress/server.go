@@ -74,6 +74,9 @@ func handle(w http.ResponseWriter, r *http.Request, up upstream.Provider, models
 	reply, err := up.Invoke(r.Context(), model, r.URL.Path, stream, body, &line.call)
 	if err != nil {
 		line.status, line.reason = refusalStatus(err), refusalReason(err)
+		if refusal, refused := errors.AsType[*upstream.Error](err); refused {
+			line.body, line.retryAfter = refusal.Body, refusal.RetryAfter
+		}
 		status, msg := classify(err)
 		log.Warn("egress: request refused", "model", model, "status", status, "err", err)
 		writeError(w, status, msg)
@@ -103,19 +106,22 @@ func writeReply(w http.ResponseWriter, reply *upstream.Reply, promptBytes int, l
 }
 
 // callLine is the one log entry of an upstream call, also summed into the stats: routing, timing and counts, nothing
-// that could tie it to a buyer.
+// that could tie it to a buyer. What an upstream answered a refused call with goes to the stats only, never to the log.
 type callLine struct {
-	model  string
-	stream bool
-	start  time.Time
-	status string // the upstream's code, or what ended the call
-	reason string // a failure's fixed word, when its source names one
-	call   upstream.Call
+	model      string
+	stream     bool
+	start      time.Time
+	status     string // the upstream's code, or what ended the call
+	reason     string // a failure's fixed word, when its source names one
+	body       string // the start of a refusal's answer
+	retryAfter string // a refusal's Retry-After header
+	call       upstream.Call
 }
 
 func (l *callLine) emit(log *slog.Logger, stats *callstats.Recorder) {
 	end := time.Now()
 	stats.Record(callstats.Call{Model: l.model, Provider: l.call.Provider, Status: l.status, Reason: l.reason,
+		Body: l.body, RetryAfter: l.retryAfter,
 		Stream: l.stream, Skipped: l.call.Skipped, SlowStarts: l.call.SlowStarts, Start: l.start, Sent: l.call.Sent,
 		FirstByte: l.call.FirstByte, End: end, AttestWait: l.call.AttestWait, CompletionTokens: l.call.CompletionTokens})
 	attrs := []any{"model", l.model, "provider", l.call.Provider, "upstream_model", l.call.Model, "chute", l.call.Chute,
@@ -161,7 +167,7 @@ func refusalReason(err error) string {
 	return upstream.Reason(err)
 }
 
-// classify maps provider errors to a status and a client-safe message; details stay in the log.
+// classify maps provider errors to a status and a client-safe message; details stay in the log and the stats.
 func classify(err error) (int, string) {
 	var refusal *upstream.Error
 	switch {

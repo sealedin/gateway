@@ -19,20 +19,21 @@ const (
 // from buckets, in milliseconds: first_token_ms is a stream's time from reaching the egress to its first byte,
 // upstream_first_token_ms the answering upstream's own.
 type statsCalls struct {
-	Name                    string           `json:"name"`
-	Calls                   int64            `json:"calls"`
-	Failed                  int64            `json:"failed"`
-	FailedOver              int64            `json:"failed_over"`
-	SlowStarts              int64            `json:"slow_starts"`
-	Statuses                map[string]int64 `json:"statuses"`
-	Reasons                 map[string]int64 `json:"reasons,omitempty"`
-	FirstTokenMSP50         int64            `json:"first_token_ms_p50"`
-	FirstTokenMSP95         int64            `json:"first_token_ms_p95"`
-	UpstreamFirstTokenMSP50 int64            `json:"upstream_first_token_ms_p50"`
-	TotalMSP50              int64            `json:"total_ms_p50"`
-	TotalMSP95              int64            `json:"total_ms_p95"`
-	OutputTokensPerSecond   float64          `json:"output_tokens_per_second"`
-	AttestWaitMSMean        int64            `json:"attest_wait_ms_mean"`
+	Name                    string                  `json:"name"`
+	Calls                   int64                   `json:"calls"`
+	Failed                  int64                   `json:"failed"`
+	FailedOver              int64                   `json:"failed_over"`
+	SlowStarts              int64                   `json:"slow_starts"`
+	Statuses                map[string]int64        `json:"statuses"`
+	Reasons                 map[string]int64        `json:"reasons,omitempty"`
+	Bodies                  []callstats.FailedReply `json:"bodies,omitempty"` // the upstreams' last answers to failed calls
+	FirstTokenMSP50         int64                   `json:"first_token_ms_p50"`
+	FirstTokenMSP95         int64                   `json:"first_token_ms_p95"`
+	UpstreamFirstTokenMSP50 int64                   `json:"upstream_first_token_ms_p50"`
+	TotalMSP50              int64                   `json:"total_ms_p50"`
+	TotalMSP95              int64                   `json:"total_ms_p95"`
+	OutputTokensPerSecond   float64                 `json:"output_tokens_per_second"`
+	AttestWaitMSMean        int64                   `json:"attest_wait_ms_mean"`
 }
 
 // statsUpstream is what the egress counted of the period. Since is when it started counting: its sums live in memory
@@ -46,7 +47,7 @@ type statsUpstream struct {
 
 func callsOf(name string, sums *callstats.Sums, bounds []int64) statsCalls {
 	out := statsCalls{Name: name, Calls: sums.Calls, Failed: sums.Failed, FailedOver: sums.FailedOver,
-		SlowStarts: sums.SlowStarts, Statuses: sums.Statuses, Reasons: sums.Reasons,
+		SlowStarts: sums.SlowStarts, Statuses: sums.Statuses, Reasons: sums.Reasons, Bodies: sums.Bodies,
 		FirstTokenMSP50: sums.FirstToken.Quantile(bounds, median), FirstTokenMSP95: sums.FirstToken.Quantile(bounds, percentile),
 		UpstreamFirstTokenMSP50: sums.UpstreamFirstToken.Quantile(bounds, median),
 		TotalMSP50:              sums.Total.Quantile(bounds, median), TotalMSP95: sums.Total.Quantile(bounds, percentile)}

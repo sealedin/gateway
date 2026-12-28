@@ -149,6 +149,41 @@ func TestStatsAddsTheUpstreamCalls(t *testing.T) {
 	require.NotContains(t, raw, `"upstream"`)
 }
 
+// What the upstreams answered the last failed calls with goes out with the sums they belong to.
+func TestStatsCarriesTheBodiesOfFailedCalls(t *testing.T) {
+	t.Parallel()
+	fake := &testsupport.FakeGateway{MasterKey: masterKey, Activity: statsRows()}
+	at := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	entry := upstreamEntry("2026-12-11", "refused", "nearai", 1, 1)
+	entry.Bodies = []callstats.FailedReply{{At: at, Status: "429", Body: "busy", RetryAfter: "30"}}
+	svc := &keys.Service{Gateway: fake.Client(t), Operator: operatorKey, Models: gateway.CatalogModels(), Now: statsNow,
+		Upstream: func(context.Context) (callstats.Snapshot, error) {
+			return callstats.Snapshot{Since: at, BoundsMS: []int64{1000}, Entries: []callstats.Entry{entry}}, nil
+		}}
+	mux := http.NewServeMux()
+	svc.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	status, raw := getStats(t, srv, "")
+	require.Equal(t, http.StatusOK, status, raw)
+	type sums struct {
+		Bodies json.RawMessage `json:"bodies"`
+	}
+	var reply struct {
+		Upstream struct {
+			Totals     sums   `json:"totals"`
+			ByProvider []sums `json:"by_provider"`
+			ByModel    []sums `json:"by_model"`
+		} `json:"upstream"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &reply))
+	want := `[{"at": "2026-12-11T09:00:00Z", "status": "429", "body": "busy", "retry_after": "30"}]`
+	require.JSONEq(t, want, string(reply.Upstream.Totals.Bodies))
+	require.JSONEq(t, want, string(reply.Upstream.ByProvider[0].Bodies))
+	require.JSONEq(t, want, string(reply.Upstream.ByModel[0].Bodies))
+}
+
 // Nothing of a key but its alias leaves the route, and nothing a client typed.
 func TestStatsReturnsAggregatesOnly(t *testing.T) {
 	t.Parallel()

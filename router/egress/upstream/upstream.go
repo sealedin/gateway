@@ -8,7 +8,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"strings"
 	"time"
+	"unicode"
+)
+
+const (
+	// MaxErrorBody is how many bytes of a refusal's answer an Error keeps.
+	MaxErrorBody = 512
+	// maxRetryAfter bounds the Retry-After an Error keeps: a number of seconds or an HTTP date.
+	maxRetryAfter = 40
 )
 
 var (
@@ -71,13 +81,36 @@ type Call struct {
 	CompletionTokens *int      // nil until the upstream reports it
 }
 
-// Error carries a provider API refusal through to the client with its status.
+// Error carries a provider API refusal through to the client with its status. Detail is logged, so it holds nothing an
+// upstream wrote freely. Body and RetryAfter are what the upstream answered, kept out of the error's text and of the
+// client's answer: they go to the operator's stats only, since an upstream's words may quote the prompt.
 type Error struct {
-	Status int
-	Detail string
+	Status     int
+	Detail     string
+	Body       string // the start of the answer, at most MaxErrorBody bytes
+	RetryAfter string // the answer's Retry-After header, if it had one
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("upstream: HTTP %d: %s", e.Status, e.Detail) }
+
+// Refused is the Error of an upstream's answer: its status, the log-safe detail, and the start of its body and its
+// Retry-After header for the operator's stats.
+func Refused(status int, header http.Header, body []byte, detail string) *Error {
+	return &Error{Status: status, Detail: detail, Body: excerpt(body, MaxErrorBody),
+		RetryAfter: excerpt([]byte(header.Get("Retry-After")), maxRetryAfter)}
+}
+
+// excerpt is the first limit bytes of raw as one line of valid UTF-8: a rune cut in half is dropped and a control
+// character becomes a space.
+func excerpt(raw []byte, limit int) string {
+	raw = raw[:min(len(raw), limit)]
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(string(raw), "")))
+}
 
 // Member is one upstream that serves a catalog id: a provider by its policy name and the model id it knows.
 type Member struct {

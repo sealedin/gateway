@@ -449,7 +449,8 @@ func TestFailedEvidenceFetchNamesNoNonce(t *testing.T) {
 	}
 }
 
-// Refusals the operator acts on keep a name; the rest are withheld, since an instance's words may quote the prompt.
+// Refusals the operator acts on keep a name; the rest are withheld from the error, which is logged, since an instance's
+// words may quote the prompt. The start of every refusal is kept aside for the operator's stats.
 func TestRefusalDetailIsLogSafe(t *testing.T) {
 	tests := []struct{ body, want string }{
 		{`{"detail":"Instance is at maximum capacity, try again later"}`, "instance at maximum capacity"},
@@ -464,6 +465,7 @@ func TestRefusalDetailIsLogSafe(t *testing.T) {
 			var refusal *upstream.Error
 			require.ErrorAs(t, err, &refusal)
 			require.Equal(t, tt.want, refusal.Detail)
+			require.JSONEq(t, tt.body, refusal.Body)
 		})
 	}
 }
