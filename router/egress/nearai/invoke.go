@@ -61,7 +61,7 @@ func (b *boundedEvents) Close() error { return b.body.Close() }
 
 var errPath = errors.New("nearai: only chat completions are served")
 
-// Provider routes OpenAI-compatible requests to NEAR AI model enclaves, encrypted to the attested model key.
+// Provider routes OpenAI-compatible requests to NEAR AI model enclaves, encrypted to the attested key of a process serving the model.
 type Provider struct {
 	api      string
 	apiKey   string
@@ -83,7 +83,7 @@ func (p *Provider) refused(model string, resp *http.Response) error {
 	return &upstream.Error{Status: resp.StatusCode, Detail: fmt.Sprintf("withheld, %d bytes", n)}
 }
 
-// Invoke encrypts body to the model's verified key and returns the decrypted reply.
+// Invoke encrypts body to a verified key of the model and returns the decrypted reply.
 func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, body []byte,
 	call *upstream.Call) (*upstream.Reply, error) {
 	if path != chatPath {
@@ -100,7 +100,7 @@ func (p *Provider) Invoke(ctx context.Context, model, path string, stream bool, 
 		return nil, fmt.Errorf("nearai: request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+p.apiKey)
-	prepared, err := sdk.PrepareE2EEV4Request(req, key, chatPath)
+	prepared, err := sdk.PrepareE2EEV4Request(req, key, chatPath, keyMode)
 	if err != nil {
 		return nil, fmt.Errorf("nearai: encrypt: %w", err)
 	}
