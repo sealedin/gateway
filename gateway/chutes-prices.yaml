@@ -3,7 +3,7 @@
 # price times (100 + markup_percent) over 100, exactly; the list test fails CI when the two drift. Not read at runtime: a
 # record for the recomputation. markup_percent is the one markup parameter, equal to internal/gateway.MarkupPercent; a
 # change to it changes every literal in config.yaml and so the measurement.
-as_of: 2026-12-25
+as_of: 2026-12-29
 source: https://llm.chutes.ai/v1/models
 markup_percent: 0
 # max_output_tokens: max_output_length of the same list on max_output_as_of. The egress clamps requests to it and LiteLLM
@@ -22,8 +22,8 @@ models:
     max_output_tokens: 65535
     max_input_tokens: 1048576
   dealignai/GLM-5.3-Flash-UNCENSORED-TEE:
-    input_usd_per_mtok: 0.165
-    output_usd_per_mtok: 0.55
+    input_usd_per_mtok: 0.70
+    output_usd_per_mtok: 2.40
     max_output_tokens: 131072
     max_input_tokens: 1048576
   coder3101/gemma-4-31B-it-heretic-TEE:
@@ -32,8 +32,8 @@ models:
     max_output_tokens: 65536
     max_input_tokens: 131072
   Qwen/Qwen4-35B-A3B-TEE:
-    input_usd_per_mtok: 0.036
-    output_usd_per_mtok: 0.22
+    input_usd_per_mtok: 0.06
+    output_usd_per_mtok: 0.37
     max_output_tokens: 65536
     max_input_tokens: 1048576
   google/gemma-4-26B-A4B-it-TEE:
@@ -42,8 +42,8 @@ models:
     max_output_tokens: 65536
     max_input_tokens: 262144
   google/gemma-4-31B-turbo-TEE:
-    input_usd_per_mtok: 0.12
-    output_usd_per_mtok: 0.37
+    input_usd_per_mtok: 0.095
+    output_usd_per_mtok: 0.29
     max_output_tokens: 65536
     max_input_tokens: 131072
   thinkingmachines/Inkling-2-Mini-TEE:
@@ -52,8 +52,8 @@ models:
     max_output_tokens: 65536
     max_input_tokens: 262144
   Amazon-FMR/Ergo-TEE:
-    input_usd_per_mtok: 0.85
-    output_usd_per_mtok: 2.65
+    input_usd_per_mtok: 1.60
+    output_usd_per_mtok: 5.05
     max_output_tokens: 131072
     max_input_tokens: 1048576
   # Members of the classes of internal/gateway.Classes(): sold only as their class, never under their own id.

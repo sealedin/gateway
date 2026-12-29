@@ -13,7 +13,7 @@ import (
 // MarkupPercent is the one markup parameter: chutesList() carries the upstream list, CanonicalModelPrices() applies it.
 const (
 	ChutesListSource = "https://llm.chutes.ai/v1/models"
-	ChutesListAsOf   = "2026-12-25"
+	ChutesListAsOf   = "2026-12-29"
 	MarkupPercent    = 0
 	percent          = 100
 )
@@ -111,7 +111,7 @@ func chutesList() map[string]listed {
 			Price:     Price{InputMicroUSDPerMTok: 75_000, OutputMicroUSDPerMTok: 1_560_000},
 			maxOutput: maxOutputQwen, maxInput: context262K},
 		chutesGLMFlashUncensored: {
-			Price:     Price{InputMicroUSDPerMTok: 165_000, OutputMicroUSDPerMTok: 550_000},
+			Price:     Price{InputMicroUSDPerMTok: 700_000, OutputMicroUSDPerMTok: 2_400_000},
 			maxOutput: maxOutputGLMFlash, maxInput: context1M},
 		chutesDeepSeekUncensored: {
 			Price:     Price{InputMicroUSDPerMTok: 550_000, OutputMicroUSDPerMTok: 1_400_000},
@@ -123,19 +123,19 @@ func chutesList() map[string]listed {
 			Price:     Price{InputMicroUSDPerMTok: 400_000, OutputMicroUSDPerMTok: 1_200_000},
 			maxOutput: maxOutputGemma, maxInput: context131K},
 		chutesQwen4: {
-			Price:     Price{InputMicroUSDPerMTok: 36_000, OutputMicroUSDPerMTok: 220_000},
+			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 370_000},
 			maxOutput: maxOutputQwen, maxInput: context1M},
 		chutesGemma26: {
 			Price:     Price{InputMicroUSDPerMTok: 40_000, OutputMicroUSDPerMTok: 146_000},
 			maxOutput: maxOutputGemma, maxInput: context262K},
 		chutesGemmaTurbo: {
-			Price:     Price{InputMicroUSDPerMTok: 120_000, OutputMicroUSDPerMTok: 370_000},
+			Price:     Price{InputMicroUSDPerMTok: 95_000, OutputMicroUSDPerMTok: 290_000},
 			maxOutput: maxOutputGemma, maxInput: context131K},
 		chutesInkling: {
 			Price:     Price{InputMicroUSDPerMTok: 60_000, OutputMicroUSDPerMTok: 240_000},
 			maxOutput: maxOutputInkling, maxInput: context262K},
 		chutesErgo: {
-			Price:     Price{InputMicroUSDPerMTok: 850_000, OutputMicroUSDPerMTok: 2_650_000},
+			Price:     Price{InputMicroUSDPerMTok: 1_600_000, OutputMicroUSDPerMTok: 5_050_000},
 			maxOutput: maxOutputErgo, maxInput: context1M},
 	}
 }

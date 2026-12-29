@@ -41,8 +41,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/dealignai/GLM-5.3-Flash-UNCENSORED-TEE"
-      input_cost_per_token: 1.65e-7
-      output_cost_per_token: 5.5e-7
+      input_cost_per_token: 7.0e-7
+      output_cost_per_token: 2.4e-6
     model_info:
       max_input_tokens: 1048576
       max_output_tokens: 131072
@@ -59,8 +59,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/Qwen/Qwen4-35B-A3B-TEE"
-      input_cost_per_token: 3.6e-8
-      output_cost_per_token: 2.2e-7
+      input_cost_per_token: 6.0e-8
+      output_cost_per_token: 3.7e-7
     model_info:
       max_input_tokens: 1048576
       max_output_tokens: 65536
@@ -77,8 +77,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/google/gemma-4-31B-turbo-TEE"
-      input_cost_per_token: 1.2e-7
-      output_cost_per_token: 3.7e-7
+      input_cost_per_token: 9.5e-8
+      output_cost_per_token: 2.9e-7
     model_info:
       max_input_tokens: 131072
       max_output_tokens: 65536
@@ -95,8 +95,8 @@ model_list:
     litellm_params:
       <<: *egress
       model: "hosted_vllm/Amazon-FMR/Ergo-TEE"
-      input_cost_per_token: 8.5e-7
-      output_cost_per_token: 2.65e-6
+      input_cost_per_token: 1.6e-6
+      output_cost_per_token: 5.05e-6
     model_info:
       max_input_tokens: 1048576
       max_output_tokens: 131072
