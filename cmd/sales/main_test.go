@@ -181,10 +181,10 @@ func TestWire(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	terms := gateway.Terms{Network: "solana:test", Treasury: gateway.TreasuryPlaceholder, Asset: gateway.PaymentAsset}
-	_, err = wire(secrets{key: key, terms: terms}, "http://g", "http://r", logger)
+	_, err = wire(secrets{key: key, terms: terms}, "http://g", "http://r", "", logger)
 	require.ErrorContains(t, err, "treasury", "the placeholder is no address")
 	terms.Treasury = devTreasury
-	handler, err := wire(secrets{key: key, terms: terms}, "http://g", "http://r", logger)
+	handler, err := wire(secrets{key: key, terms: terms}, "http://g", "http://r", "", logger)
 	require.NoError(t, err)
 	require.NotNil(t, handler)
 }

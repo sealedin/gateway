@@ -153,8 +153,7 @@ func (s *Sales) creditClaim(
 			Reason: reasonCreditedElsewhere, Transaction: last})
 		return
 	}
-	reply := replyFor(info)
-	reply.Key = key
+	reply := s.withKey(replyFor(info), key)
 	reply.Transaction = last
 	httpjson.Write(w, http.StatusOK, reply)
 }

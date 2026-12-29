@@ -22,6 +22,8 @@ import (
 const (
 	defaultListen = ":8477"
 	defaultTarget = "http://gateway:4000"
+	// defaultKeyPage is the site's page of one key, which a refusal for lack of credits names.
+	defaultKeyPage = "https://sealedin.ai/key"
 	// upstreamLimit is the hard cut, a minute above the egress's limit, so what a slow reader held back still drains.
 	upstreamLimit = limits.UpstreamCall + time.Minute
 	// stallLimit is how long one write may block before the client counts as gone: a judgment, not a measurement.
@@ -48,12 +50,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", defaultListen, "listen address on the compose network, reached only by the edge")
 	targetURL := flags.String("gateway", defaultTarget, "LiteLLM base URL")
+	keyPage := flags.String("key-page", defaultKeyPage, "the page a refusal for lack of credits names; empty leaves the refusal as it is")
 	flushWait := flags.Duration("flush-wait", defaultFlushWait, "how long to wait after the last reply before exiting")
 	if err := flags.Parse(args); err != nil {
 		return exitUsage
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	handler, err := wire(*targetURL, logger)
+	handler, err := wire(*targetURL, *keyPage, logger)
 	if err != nil {
 		logger.Error("drain wiring failed", "err", err)
 		return exitUsage
@@ -83,11 +86,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 }
 
-func wire(targetURL string, logger *slog.Logger) (http.Handler, error) {
+func wire(targetURL, keyPage string, logger *slog.Logger) (http.Handler, error) {
 	target, err := url.Parse(targetURL)
 	if err != nil || target.Scheme == "" || target.Host == "" {
 		return nil, fmt.Errorf("-gateway must be a base URL, got %q", targetURL)
 	}
-	bounds := drain.Limits{Deliver: limits.UpstreamCall, Upstream: upstreamLimit, Stall: stallLimit, Parallel: limits.ParallelRequests}
+	bounds := drain.Limits{Deliver: limits.UpstreamCall, Upstream: upstreamLimit, Stall: stallLimit,
+		Parallel: limits.ParallelRequests, KeyPage: keyPage}
 	return drain.New(target, bounds, logger), nil
 }

@@ -135,6 +135,52 @@
         }
       }
     },
+    "/v1/balance": {
+      "get": {
+        "operationId": "getBalance",
+        "tags": [
+          "keys"
+        ],
+        "summary": "What a key has left, by the SHA-256 of the key. Needs no key: the hash is a handle its holder may pass on, and whoever has it sees the balance",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "description": "The SHA-256 of the key in lowercase hex, the part after # in the address of the key's page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The balance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Balance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "token is not 64 lowercase hex characters"
+          },
+          "404": {
+            "description": "No such key, or the key is blocked"
+          },
+          "429": {
+            "description": "Too many balance reads by all readers together. See Retry-After"
+          },
+          "502": {
+            "description": "The gateway did not answer"
+          }
+        }
+      }
+    },
     "/v1/keys/buy": {
       "post": {
         "operationId": "buyKey",
@@ -761,13 +807,16 @@
             "description": "The completion, or a server-sent event stream when stream is true"
           },
           "400": {
-            "description": "A malformed request, or budget_exceeded: the key cannot cover the worst case of this request. Lower max_tokens, shorten the prompt or top up"
+            "description": "A malformed request"
           },
           "401": {
             "description": "Missing, unknown or blocked key"
           },
           "413": {
             "description": "The body is over the request_body_bytes of the catalog"
+          },
+          "422": {
+            "description": "budget_exceeded: the key has too few credits for the worst case of this request. error.message says so and names the key's page, error.top_up_url carries the page alone. Top up there, or lower max_tokens, shorten the prompt or wait for running requests to end"
           },
           "429": {
             "description": "Rate limit, or more requests running on the key than the parallel_requests of the catalog. See Retry-After"
@@ -820,13 +869,16 @@
             "description": "The message, or a server-sent event stream when stream is true"
           },
           "400": {
-            "description": "A malformed request, or budget_exceeded"
+            "description": "A malformed request"
           },
           "401": {
             "description": "Missing, unknown or blocked key"
           },
           "413": {
             "description": "The body is over the request_body_bytes of the catalog"
+          },
+          "422": {
+            "description": "budget_exceeded: the key has too few credits for the worst case of this request. error.message says so and names the key's page, error.top_up_url carries the page alone. Top up there, or lower max_tokens, shorten the prompt or wait for running requests to end"
           },
           "429": {
             "description": "Rate limit, or more requests running on the key than the parallel_requests of the catalog. See Retry-After"
@@ -1634,6 +1686,10 @@
             "type": "string",
             "description": "The key. Absent for a top-up"
           },
+          "key_page": {
+            "type": "string",
+            "description": "The page that shows this key's balance and tops it up: https://sealedin.ai/key# and the SHA-256 of the key in lowercase hex. Present with key"
+          },
           "alias": {
             "type": "string"
           },
@@ -1849,6 +1905,24 @@
           "min_calls",
           "models"
         ]
+      },
+      "Balance": {
+        "type": "object",
+        "description": "A key's prepaid credits in USD. They never reset and do not expire.",
+        "properties": {
+          "max_budget_usd": {
+            "type": "number",
+            "description": "Everything credited to the key, top-ups included"
+          },
+          "spend_usd": {
+            "type": "number",
+            "description": "What the key has spent"
+          },
+          "remaining_usd": {
+            "type": "number",
+            "description": "What is left, never below 0"
+          }
+        }
       }
     }
   }

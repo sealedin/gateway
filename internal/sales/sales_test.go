@@ -32,6 +32,7 @@ import (
 
 const (
 	masterKey   = "sk-master"
+	keyPage     = "https://site.test/key"
 	amount25USD = 25_000_000
 	buyPath     = "/v1/keys/buy"
 	recoverPath = "/v1/keys/recover"
@@ -71,7 +72,7 @@ func newLoggedShop(t *testing.T, chain *x402test.Chain, logger *slog.Logger) *sh
 	fake := &testsupport.FakeGateway{MasterKey: masterKey}
 	gw := fake.Client(t)
 	mux := http.NewServeMux()
-	sales.New(gw, gateway.CatalogModels(), settler, logger).Register(mux)
+	sales.New(gw, gateway.CatalogModels(), settler, keyPage, logger).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	s := &shop{srv: srv, chain: chain, fake: fake, world: world, settler: settler, gw: gw}
@@ -225,6 +226,8 @@ func TestBuyIssuesAKeyAfterConfirmation(t *testing.T) {
 	require.Equal(t, x402test.Public(s.world.Payer).String(), settled.Payer)
 
 	require.NotEmpty(t, got.body["key"])
+	key, _ := got.body["key"].(string)
+	require.Equal(t, keyPage+"#"+usage.TokenHash(key), got.body["key_page"], "the page that shows this key's balance")
 	require.Regexp(t, `^x402-[0-9a-f]{32}$`, got.body["alias"])
 	require.InEpsilon(t, 25.0, got.body["max_budget_usd"], 1e-12)
 	require.InEpsilon(t, 60.0, got.body["rpm_limit"], 1e-12)
@@ -543,6 +546,7 @@ func TestTopUpAddsToTheKeysBudget(t *testing.T) {
 	got, _ := s.buy(t, key)
 	require.Equal(t, http.StatusOK, got.status, "%v", got.body)
 	require.NotContains(t, got.body, "key", "the caller already holds it; no key material travels back")
+	require.NotContains(t, got.body, "key_page", "the page goes only with a key")
 	require.Equal(t, first.body["alias"], got.body["alias"])
 	require.InEpsilon(t, 50.0, got.body["max_budget_usd"], 1e-12)
 	require.True(t, settlementOf(t, got).Success)

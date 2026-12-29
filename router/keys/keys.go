@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/sealedin/gateway/router/callstats"
 	"github.com/sealedin/gateway/router/httpjson"
 	"github.com/sealedin/gateway/router/usage"
@@ -37,6 +39,13 @@ const (
 
 	aliasReply  = "alias"
 	budgetReply = "max_budget_usd"
+	spendReply  = "spend_usd"
+
+	// BalanceBurst and balancesPerSecond hold all readers of /v1/balance together to a rate: the route takes no key,
+	// and each read is a lookup at the gateway.
+	BalanceBurst      = 40
+	balancesPerSecond = 20
+	balanceRetryAfter = "1"
 )
 
 // aliasPattern bounds what a key alias may be; it is echoed to LiteLLM and back, nothing else.
@@ -62,8 +71,12 @@ type Service struct {
 	Upstream func(context.Context) (callstats.Snapshot, error)
 
 	rejected atomic.Int64 // bearer failures since start, logged so a probing client is visible
-	creditMu sync.Mutex   // a credit reads a key's budget, then writes it
-	syncMu   sync.Mutex   // one pass over the keys at a time
+	balances struct {
+		once    sync.Once
+		limiter *rate.Limiter
+	}
+	creditMu sync.Mutex // a credit reads a key's budget, then writes it
+	syncMu   sync.Mutex // one pass over the keys at a time
 	perf     performanceCache
 }
 
@@ -75,7 +88,8 @@ func (s *Service) log() *slog.Logger {
 	return s.Logger
 }
 
-// Register mounts the routes on mux; all demand the operator bearer but the public figures of /v1/performance.
+// Register mounts the routes on mux; all demand the operator bearer but the public figures of /v1/performance and a
+// key's balance by its token hash.
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/keys", s.authed(s.issue))
 	mux.HandleFunc("GET /v1/keys/{alias}", s.authed(s.lookup))
@@ -84,6 +98,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/keys/models", s.authed(s.syncModels))
 	mux.HandleFunc("GET /v1/stats", s.authed(s.stats))
 	mux.HandleFunc("GET /v1/performance", s.performance)
+	mux.HandleFunc("GET /v1/balance", s.balance)
 }
 
 // authed answers 401 with no body unless the bearer equals the operator key; empty never matches empty.
@@ -168,15 +183,36 @@ func (s *Service) lookup(w http.ResponseWriter, r *http.Request) {
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		aliasReply:  info.Alias,
-		"spend_usd": info.SpendUSD,
+		spendReply:  info.SpendUSD,
 		budgetReply: info.MaxBudgetUSD,
 	})
 }
 
-// usable reads the key a token hash names. A blocked key answers as an unknown one: it can spend nothing, and the markers
-// the sales service leaves are blocked keys.
+// balance tells anyone what the key a token hash names has left: the hash is a handle its holder passes on, as a
+// page's address, and no secret. It names no alias, which for a key bought on-chain names the payment.
+func (s *Service) balance(w http.ResponseWriter, r *http.Request) {
+	s.balances.once.Do(func() { s.balances.limiter = rate.NewLimiter(balancesPerSecond, BalanceBurst) })
+	if !s.balances.limiter.Allow() {
+		w.Header().Set("Retry-After", balanceRetryAfter)
+		httpjson.Error(w, http.StatusTooManyRequests, "too many balance reads, retry shortly")
+		return
+	}
+	info, ok := s.usableToken(w, r, r.URL.Query().Get("token"))
+	if !ok {
+		return
+	}
+	left := math.Max(0, math.Round((info.MaxBudgetUSD-info.SpendUSD)*microUSD)/microUSD)
+	httpjson.Write(w, http.StatusOK, map[string]any{budgetReply: info.MaxBudgetUSD, spendReply: info.SpendUSD, "remaining_usd": left})
+}
+
+// usable reads the key the token hash of the path names.
 func (s *Service) usable(w http.ResponseWriter, r *http.Request) (usage.KeyInfo, bool) {
-	token := r.PathValue("token")
+	return s.usableToken(w, r, r.PathValue("token"))
+}
+
+// usableToken reads the key a token hash names. A blocked key answers as an unknown one: it can spend nothing, and the
+// markers the sales service leaves are blocked keys.
+func (s *Service) usableToken(w http.ResponseWriter, r *http.Request, token string) (usage.KeyInfo, bool) {
 	if !tokenPattern.MatchString(token) {
 		httpjson.Error(w, http.StatusBadRequest, errBadToken.Error())
 		return usage.KeyInfo{}, false

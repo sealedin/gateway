@@ -1,7 +1,8 @@
 """Asserts against the pinned LiteLLM: through the drain a client that hangs up or stalls is billed for the whole stream, with
 or without the pinned Caddy in front, a 404 from the upstream puts no model in cooldown, a prompt built to stall a tokenizer
-freezes nothing, the egress's closing chunk bills, and the guard counts each request's worst case, running ones included,
-whatever max_tokens says. Prints what a direct connection does, for the record."""
+freezes nothing, the egress's closing chunk bills, the guard counts each request's worst case, running ones included,
+whatever max_tokens says, and a key out of credits is told the page that tops it up. Prints what a direct connection does, for
+the record."""
 
 import hashlib
 import http.client
@@ -128,6 +129,22 @@ def freeze(addr, key, path, liveliness, want=b" 200 "):
     while reader.readline():
         pass
     sock.close()
+
+
+def out_of_credits(budget, path):
+    """What a key that cannot pay is told through the drain: the page that tops it up, or the reason it is missing."""
+    key = new_key(budget)
+    sock, reader, status = open_stream(DRAIN, key, path=path, max_tokens=10**9)
+    raw = reader.read()
+    sock.close()
+    page = "https://sealedin.ai/key#" + hashlib.sha256(key.encode()).hexdigest()
+    try:
+        error = json.loads(raw[raw.index(b"\r\n\r\n") + 4 :])["error"]
+    except (ValueError, KeyError, TypeError):
+        return f"{status!r} {raw[-300:]!r}"
+    if b" 200 " in status or error.get("type") != "budget_exceeded" or error.get("top_up_url") != page or page not in error["message"]:
+        return f"{status!r} {error}"
+    return None
 
 
 def admitted(budget):
@@ -363,6 +380,12 @@ def main():
     counts = admitted(RESERVATION / 2), admitted(RESERVATION * 1.5)
     if counts != (0, 1):
         sys.exit(f"FAIL: streams admitted on budgets of half and 1.5 worst cases: {counts}, want (0, 1)")
+    # LiteLLM's own refusal of a key with nothing, and the guard's of one with too little, both name the key's page.
+    for budget in (0, RESERVATION / 2):
+        for path in ("/v1/chat/completions", "/v1/messages"):
+            wrong = out_of_credits(budget, path)
+            if wrong:
+                sys.exit(f"FAIL: a key with {budget} USD on {path} is not told where to top up: {wrong}")
     # Each full-context request naming one output token may cost 2 USD of input: on 5 USD two run, and eight are refused.
     count = parallel_full_context(5)
     if count != 2:

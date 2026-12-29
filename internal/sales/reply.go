@@ -12,9 +12,11 @@ import (
 
 const settledNotCredited = "payment settled but the key is not issued yet: call " + recoverRoute
 
-// saleReply is the body of a credited purchase; a top-up leaves Key empty, the caller already holding it.
+// saleReply is the body of a credited purchase; a top-up leaves Key empty, the caller already holding it. KeyPage goes
+// only with a key: the page shows the budget, which the payer of a top-up need not be shown.
 type saleReply struct {
 	Key          string   `json:"key,omitempty"`
+	KeyPage      string   `json:"key_page,omitempty"`
 	Alias        string   `json:"alias"`
 	MaxBudgetUSD float64  `json:"max_budget_usd"`
 	RPMLimit     int      `json:"rpm_limit"`
@@ -99,9 +101,16 @@ func (s *Sales) success(settled *x402.Settled) x402.Settlement {
 }
 
 func (s *Sales) writeKey(w http.ResponseWriter, settled *x402.Settled, key string, row usage.KeyInfo) {
-	reply := replyFor(row)
+	s.writeReply(w, settled, s.withKey(replyFor(row), key))
+}
+
+// withKey is the reply with the key and the page that shows its balance and tops it up.
+func (s *Sales) withKey(reply saleReply, key string) saleReply {
 	reply.Key = key
-	s.writeReply(w, settled, reply)
+	if s.keyPage != "" {
+		reply.KeyPage = s.keyPage + "#" + usage.TokenHash(key)
+	}
+	return reply
 }
 
 func (s *Sales) writeReply(w http.ResponseWriter, settled *x402.Settled, reply saleReply) {
