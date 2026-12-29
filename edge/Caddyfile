@@ -64,13 +64,13 @@
 }
 
 # The site's pages call these routes from their own origin, and nothing else may: the buy page claims a key, and every
-# page reads the signed catalog, the quote and the endorsement, which are public and self-authenticating, and the
-# public figures of /v1/performance. x402 buy has no browser caller.
+# page reads the signed catalog, the quote and the endorsement, which are public and self-authenticating, the public
+# figures of /v1/performance, and on a key's page what the key has left. x402 buy has no browser caller.
 (buyerpage) {
-	@buyerpaths path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance
+	@buyerpaths path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance /v1/balance
 	header @buyerpaths Vary Origin
 	@buyerorigin {
-		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance
+		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance /v1/balance
 		header Origin https://sealedin.ai
 	}
 	header @buyerorigin {
@@ -81,7 +81,7 @@
 	}
 	@buyerpreflight {
 		method OPTIONS
-		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance
+		path /v1/keys/claim /v1/catalog /v1/quote /v1/tls /v1/performance /v1/balance
 		header Origin https://sealedin.ai
 	}
 	respond @buyerpreflight 204
@@ -109,6 +109,9 @@
 		# never the platform-terminated listener.
 		@performance path /v1/performance
 		reverse_proxy @performance identity:8473
+		# What a key has left, by its token hash in the query: no key crosses, and the hash is a handle, not a secret.
+		@balance path /v1/balance
+		reverse_proxy @balance identity:8473
 		import public
 		import inference
 		# Anything else: status only, no body, no hint of what exists behind the edge.

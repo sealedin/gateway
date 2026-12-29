@@ -38,6 +38,7 @@ func AliasFor(digest string) string { return aliasPrefix + digest[:aliasHashChar
 type Sales struct {
 	gateway *usage.Gateway
 	models  []string
+	keyPage string // the site's page of one key; a reply that carries a key names it, with the key's token hash
 	settler *x402.Settler
 	logger  *slog.Logger
 	lookups *rate.Limiter
@@ -52,8 +53,8 @@ type Sales struct {
 }
 
 // New wires the routes.
-func New(gateway *usage.Gateway, models []string, settler *x402.Settler, logger *slog.Logger) *Sales {
-	return &Sales{gateway: gateway, models: models, settler: settler, logger: logger,
+func New(gateway *usage.Gateway, models []string, settler *x402.Settler, keyPage string, logger *slog.Logger) *Sales {
+	return &Sales{gateway: gateway, models: models, settler: settler, keyPage: keyPage, logger: logger,
 		lookups: rate.NewLimiter(lookupsPerSecond, lookupsBurst), reconciling: &x402.Claims{TTL: reconcileAlertTTL, Now: time.Now}}
 }
 

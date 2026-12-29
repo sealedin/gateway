@@ -23,7 +23,7 @@ func TestRunRejectsBadFlag(t *testing.T) {
 
 func TestWireRefusesABadTarget(t *testing.T) {
 	t.Parallel()
-	_, err := wire("not a url", slog.New(slog.DiscardHandler))
+	_, err := wire("not a url", "", slog.New(slog.DiscardHandler))
 	require.Error(t, err)
 	require.Equal(t, exitUsage, run(context.Background(), []string{"-gateway", "::"}, io.Discard))
 }

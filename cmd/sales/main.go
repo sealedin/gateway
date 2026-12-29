@@ -29,7 +29,9 @@ const (
 	defaultListen     = ":8476"
 	defaultGatewayURL = "http://gateway:4000"
 	defaultRPCProxy   = "http://rpcproxy:8475"
-	devMasterKeyEnv   = "SEALEDIN_LITELLM_MASTER_KEY"
+	// defaultKeyPage is the site's page of one key, which a reply that carries a key names.
+	defaultKeyPage  = "https://sealedin.ai/key"
+	devMasterKeyEnv = "SEALEDIN_LITELLM_MASTER_KEY"
 	// devVirtualKeySecretEnv is the unattested branch's stand-in for what the identity derives.
 	devVirtualKeySecretEnv = "SEALEDIN_DEV_VIRTUAL_KEY_SECRET" //nolint:gosec // the variable's name, not a credential
 	// feePayerKeyEnv is the operators' key in the sealed env, in wallet form. This file is the only reader, see check-isolation.sh.
@@ -62,6 +64,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	secretFile := flags.String("virtual-key-secret-file", "", "secret behind sold keys, from the identity; empty means the dev branch")
 	addressFile := flags.String("fee-payer-address-file", "", "file to publish the fee payer's address to, for the identity's signed catalog")
 	masterKeyFile := flags.String("master-key-file", "", "LiteLLM master key the attested identity publishes")
+	keyPage := flags.String("key-page", defaultKeyPage, "the page of one key a purchase reply names; empty names none")
 	wait := flags.Duration("secrets-wait", secretsWait, "how long to wait for the identity's files")
 	if err := flags.Parse(args); err != nil {
 		return exitUsage
@@ -75,7 +78,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Error("sales wiring failed", "err", err)
 		return exitUsage
 	}
-	handler, err := wire(cfg, *gatewayURL, *rpcProxy, logger)
+	handler, err := wire(cfg, *gatewayURL, *rpcProxy, *keyPage, logger)
 	if err != nil {
 		logger.Error("sales wiring failed", "err", err)
 		return exitUsage
@@ -215,7 +218,7 @@ func readWhenPresent(ctx context.Context, path string, wait time.Duration) (stri
 	}
 }
 
-func wire(cfg secrets, gatewayURL, rpcProxy string, logger *slog.Logger) (http.Handler, error) {
+func wire(cfg secrets, gatewayURL, rpcProxy, keyPage string, logger *slog.Logger) (http.Handler, error) {
 	terms, err := x402.ParseTerms(cfg.terms.Network, cfg.terms.Treasury, cfg.terms.Asset)
 	if err != nil {
 		return nil, err
@@ -230,7 +233,7 @@ func wire(cfg secrets, gatewayURL, rpcProxy string, logger *slog.Logger) (http.H
 	}
 	admin := &usage.Gateway{BaseURL: gatewayURL, MasterKey: cfg.masterKey, HTTP: &http.Client{Timeout: gatewayTimeout}}
 	mux := http.NewServeMux()
-	sales.New(admin, gateway.CatalogModels(), settler, logger).Register(mux)
+	sales.New(admin, gateway.CatalogModels(), settler, keyPage, logger).Register(mux)
 	logger.Info("x402 purchases on", "fee_payer", payer.String(), "pay_to", terms.Treasury.String(), "network", terms.Network)
 	return mux, nil
 }

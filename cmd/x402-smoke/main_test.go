@@ -50,7 +50,7 @@ func TestSmokeFlowAgainstTheHandlers(t *testing.T) {
 	settler.Poll = time.Millisecond
 	fake := &testsupport.FakeGateway{MasterKey: "sk-master"}
 	mux := http.NewServeMux()
-	sales.New(fake.Client(t), gateway.CatalogModels(), settler, logger).Register(mux)
+	sales.New(fake.Client(t), gateway.CatalogModels(), settler, "", logger).Register(mux)
 	catalog := testCatalog(world.Treasury.String(), world.Policy.Mint.String(), world.FeePayer.String())
 	mux.HandleFunc("GET /v1/catalog", func(w http.ResponseWriter, _ *http.Request) { httpjson.Write(w, http.StatusOK, catalog) })
 	srv := httptest.NewServer(mux)
@@ -77,7 +77,7 @@ func TestSmokeClaimFlowAgainstTheHandlers(t *testing.T) {
 	settler.Poll = time.Millisecond
 	fake := &testsupport.FakeGateway{MasterKey: "sk-master"}
 	mux := http.NewServeMux()
-	sales.New(fake.Client(t), gateway.CatalogModels(), settler, logger).Register(mux)
+	sales.New(fake.Client(t), gateway.CatalogModels(), settler, "", logger).Register(mux)
 	catalog := testCatalog(world.Treasury.String(), world.Policy.Mint.String(), world.FeePayer.String())
 	mux.HandleFunc("GET /v1/catalog", func(w http.ResponseWriter, _ *http.Request) { httpjson.Write(w, http.StatusOK, catalog) })
 	srv := httptest.NewServer(mux)
@@ -106,7 +106,7 @@ func TestSmokeRefusesAChallengeOffTheCatalog(t *testing.T) {
 		world.FeePayer, world.Keys, primary, confirmer, logger)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	sales.New((&testsupport.FakeGateway{MasterKey: "sk-master"}).Client(t), gateway.CatalogModels(), settler, logger).Register(mux)
+	sales.New((&testsupport.FakeGateway{MasterKey: "sk-master"}).Client(t), gateway.CatalogModels(), settler, "", logger).Register(mux)
 	catalog := testCatalog("another-treasury", world.Policy.Mint.String(), world.FeePayer.String())
 	mux.HandleFunc("GET /v1/catalog", func(w http.ResponseWriter, _ *http.Request) { httpjson.Write(w, http.StatusOK, catalog) })
 	srv := httptest.NewServer(mux)

@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +27,12 @@ import (
 	"github.com/sealedin/gateway/router/limits"
 )
 
+// keyPage is the page a refusal for lack of credits names, and clientKeyHash the SHA-256 of the key post sends.
+const (
+	keyPage       = "https://site.test/key"
+	clientKeyHash = "f56e55616b752a361b30b142c781c3078ca55538f7258bd774500361bf279b5e"
+)
+
 // newProxy serves the proxy over a real listener: stalls and hang-ups need real sockets.
 func newProxy(t *testing.T, upstream http.Handler, limit, stall time.Duration, logs io.Writer) *httptest.Server {
 	t.Helper()
@@ -34,7 +43,7 @@ func newProxy(t *testing.T, upstream http.Handler, limit, stall time.Duration, l
 	if logs == nil {
 		logs = io.Discard
 	}
-	limits := drain.Limits{Deliver: limit, Upstream: limit, Stall: stall, Parallel: limits.ParallelRequests}
+	limits := drain.Limits{Deliver: limit, Upstream: limit, Stall: stall, Parallel: limits.ParallelRequests, KeyPage: keyPage}
 	handler := drain.New(target, limits, slog.New(slog.NewTextHandler(logs, nil)))
 	front := httptest.NewServer(handler)
 	t.Cleanup(front.Close)
@@ -570,4 +579,94 @@ func (b *safeBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// A key out of credits is told so in plain words, with the page that tops it up, under one error type: LiteLLM's own
+// refusal and the request guard's read differently, the guard's comes under another type on each route, and neither says
+// where to pay.
+func TestARefusalForLackOfCreditsNamesTheKeyPage(t *testing.T) {
+	t.Parallel()
+	const (
+		litellmSays = "Budget has been exceeded! Key=alice Current cost: 20.0, Max budget: 20.0"
+		guardSays   = "This key cannot cover this request's worst case of 1.1500 USD on top of its running requests. Send less."
+	)
+	guard, err := os.ReadFile(filepath.Join("..", "..", "gateway", "request_guard.py"))
+	require.NoError(t, err)
+	require.Contains(t, string(guard), `f"This key cannot cover this request's worst case of {cost:.4f} USD`,
+		"the guard's wording, by which its refusal is known")
+	cases := []struct{ name, detail, body string }{
+		{"LiteLLM's own", litellmSays, `{"error":{"message":"` + litellmSays + `","type":"budget_exceeded","param":null,"code":"422"}}`},
+		{"the guard's on an OpenAI route", guardSays,
+			`{"error":{"message":"` + guardSays + `","type":"invalid_request_error","param":null,"code":"422"}}`},
+		{"the guard's on the Anthropic route", guardSays, `{"type":"error","error":{"type":"api_error","message":"` + guardSays + `"}}`},
+	}
+	for _, tc := range cases {
+		upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, writeErr := w.Write([]byte(tc.body))
+			assert.NoError(t, writeErr)
+		})
+		srv := newProxy(t, upstream, time.Minute, time.Minute, nil)
+		resp := post(t, srv, "/v1/messages")
+		raw, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, readErr)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, tc.name)
+		require.Equal(t, strconv.Itoa(len(raw)), resp.Header.Get("Content-Length"), tc.name)
+		var body struct {
+			Type  string         `json:"type"`
+			Error map[string]any `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &body), "%s: %s", tc.name, raw)
+		page := keyPage + "#" + clientKeyHash
+		require.Equal(t, page, body.Error["top_up_url"], tc.name)
+		require.Equal(t, "budget_exceeded", body.Error["type"], tc.name)
+		require.Equal(t, "This key has too few credits left for this request. Top it up at "+page+
+			" and send the request again with the same key. Detail: "+tc.detail, body.Error["message"], tc.name)
+		if strings.Contains(tc.body, `"code"`) {
+			require.Equal(t, "422", body.Error["code"], "what the reply carried besides stays")
+		} else {
+			require.Equal(t, "error", body.Type, "what the reply carried besides stays")
+		}
+	}
+}
+
+// Every other reply passes byte for byte: an error of another kind, a reply that only quotes the words, and any reply
+// when no page is configured.
+func TestOnlyARefusalForLackOfCreditsIsRewritten(t *testing.T) {
+	t.Parallel()
+	const refusal = `{"error":{"message":"no","type":"budget_exceeded","param":null,"code":"400"}}`
+	cases := []struct {
+		name, page, contentType, body string
+		status                        int
+	}{
+		{"another error", keyPage, "application/json", `{"error":{"message":"no such model","type":"invalid_request_error"}}`,
+			http.StatusBadRequest},
+		{"an answer quoting the words", keyPage, "application/json", refusal, http.StatusOK},
+		{"not JSON", keyPage, "text/plain", refusal, http.StatusBadRequest},
+		{"no JSON object", keyPage, "application/json", `budget_exceeded`, http.StatusBadRequest},
+		{"no page configured", "", "application/json", refusal, http.StatusBadRequest},
+		{"larger than any error", keyPage, "application/json", refusal + strings.Repeat(" ", 1<<17), http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", tc.contentType)
+			w.WriteHeader(tc.status)
+			_, err := w.Write([]byte(tc.body))
+			assert.NoError(t, err)
+		}))
+		t.Cleanup(backend.Close)
+		target, err := url.Parse(backend.URL)
+		require.NoError(t, err)
+		bounds := drain.Limits{Deliver: time.Minute, Upstream: time.Minute, Stall: time.Minute, Parallel: 1, KeyPage: tc.page}
+		srv := httptest.NewServer(drain.New(target, bounds, slog.New(slog.DiscardHandler)))
+		t.Cleanup(srv.Close)
+		resp := post(t, srv, "/v1/chat/completions")
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err, tc.name)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, tc.status, resp.StatusCode, tc.name)
+		require.Equal(t, tc.body, string(raw), tc.name)
+	}
 }

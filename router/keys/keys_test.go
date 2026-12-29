@@ -296,3 +296,51 @@ func TestACreditRejectsBadRequests(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	require.InDelta(t, 9_999.0, body["max_budget_usd"], 1e-9)
 }
+
+// The balance of a key is read by its token hash with no bearer: whoever holds the key's page sees what is left, and
+// the reply names no alias, which for a key bought on-chain would name the payment.
+func TestBalanceIsReadByTokenWithoutABearer(t *testing.T) {
+	t.Parallel()
+	srv, fake := newService(t, &testsupport.FakeGateway{MasterKey: masterKey, SpendUSD: 7.25})
+	token := issueKey(t, srv, "alice", 20)
+
+	status, body, _ := call(t, srv, http.MethodGet, "/v1/balance?token="+token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, map[string]any{"max_budget_usd": 20.0, "spend_usd": 7.25, "remaining_usd": 12.75}, body)
+
+	status, _, _ = call(t, srv, http.MethodGet, "/v1/balance?token="+strings.Repeat("0", 64), "", "")
+	require.Equal(t, http.StatusNotFound, status)
+	for _, bad := range []string{"/v1/balance", "/v1/balance?token=sk-raw-key", "/v1/balance?token=" + strings.ToUpper(token)} {
+		status, _, _ = call(t, srv, http.MethodGet, bad, "", "")
+		require.Equal(t, http.StatusBadRequest, status, bad)
+	}
+	fake.Block(token)
+	status, _, _ = call(t, srv, http.MethodGet, "/v1/balance?token="+token, "", "")
+	require.Equal(t, http.StatusNotFound, status, "a blocked key answers as an unknown one")
+}
+
+// A key that spent past its budget has nothing left, never less.
+func TestBalanceLeftIsNeverNegative(t *testing.T) {
+	t.Parallel()
+	srv, _ := newService(t, &testsupport.FakeGateway{MasterKey: masterKey, SpendUSD: 20.5})
+	token := issueKey(t, srv, "alice", 20)
+	status, body, _ := call(t, srv, http.MethodGet, "/v1/balance?token="+token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Zero(t, body["remaining_usd"])
+}
+
+// The route takes no key and each read is a lookup at the gateway, so all readers together are held to a rate.
+func TestBalanceReadsAreRateLimited(t *testing.T) {
+	t.Parallel()
+	srv, fake := newService(t, nil)
+	path := "/v1/balance?token=" + strings.Repeat("0", 64)
+	refused := 0
+	for range keys.BalanceBurst + 20 {
+		status, _, _ := call(t, srv, http.MethodGet, path, "", "")
+		if status == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	require.Positive(t, refused)
+	require.LessOrEqual(t, fake.Calls("/key/info"), keys.BalanceBurst+20-refused)
+}

@@ -4,8 +4,11 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -13,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +37,18 @@ const bodyBudgetRetryAfter = "1"
 
 const litellmHeaderPrefix = "X-Litellm-"
 
+const (
+	// budgetRefusal is the error type of LiteLLM's refusal of a key that spent its budget, and the type a refusal for lack
+	// of credits leaves here with.
+	budgetRefusal = "budget_exceeded"
+	// guardRefusal is in the message of the request guard's refusal (gateway/request_guard.py), which LiteLLM hands on
+	// under another type on each route: a key that cannot cover a request's worst case.
+	guardRefusal = "cannot cover this request's worst case"
+	// maxErrorBytes is the largest reply read whole to look for that refusal; an error of LiteLLM's is far smaller.
+	maxErrorBytes = 64 << 10
+	bearerPrefix  = "Bearer "
+)
+
 // credentialHeaders are all the headers the pinned LiteLLM authenticates from, whichever comes first. Only the bearer form
 // and x-api-key are accepted here, and one normalized header goes on, so no other header can change what the limit counts.
 func credentialHeaders() []string {
@@ -42,12 +58,14 @@ func credentialHeaders() []string {
 // Limits bound a request. Deliver is how long a client may take its copy of the reply: a slow reader holds LiteLLM back
 // through backpressure, and past the egress's own limit that would cut LiteLLM before it books, so from then on the reply is
 // only read. Upstream is the hard cut, above Deliver so the backlog drains first. Stall is one write to a client before it
-// counts as gone. Parallel is how many may run per credential.
+// counts as gone. Parallel is how many may run per credential. KeyPage is the page a refusal for lack of credits names,
+// followed by # and the key's token hash; empty leaves that refusal as LiteLLM wrote it.
 type Limits struct {
 	Deliver  time.Duration
 	Upstream time.Duration
 	Stall    time.Duration
 	Parallel int
+	KeyPage  string
 }
 
 // Routes are the inference paths of LiteLLM, all this proxy serves; edge/Caddyfile routes exactly these here.
@@ -77,6 +95,9 @@ func New(target *url.URL, limits Limits, logger *slog.Logger) http.Handler {
 		},
 		FlushInterval: -1,                         // a stream reaches the client as it is produced
 		ErrorLog:      log.New(io.Discard, "", 0), // its messages can quote the request's URL
+		ModifyResponse: func(resp *http.Response) error {
+			return nameKeyPage(resp, limits.KeyPage)
+		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
@@ -133,13 +154,74 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// nameKeyPage rewrites a refusal for lack of credits so that it says so in plain words, under one error type on every
+// route, and names the page that tops the key up. Every other reply passes as it came; a stream is never an error, so none is read here.
+func nameKeyPage(resp *http.Response, keyPage string) error {
+	if keyPage == "" || resp.StatusCode < http.StatusBadRequest || resp.ContentLength > maxErrorBytes ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		return nil
+	}
+	head, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes+1))
+	if err != nil {
+		return err
+	}
+	token := strings.TrimPrefix(resp.Request.Header.Get("Authorization"), bearerPrefix)
+	hash := sha256.Sum256([]byte(token))
+	rewritten, ok := budgetRefusalWith(head, keyPage+"#"+hex.EncodeToString(hash[:]))
+	if !ok || len(head) > maxErrorBytes {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+		return nil
+	}
+	if err = resp.Body.Close(); err != nil {
+		return err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(rewritten))
+	resp.ContentLength = int64(len(rewritten))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(rewritten)))
+	return nil
+}
+
+// budgetRefusalWith is the refusal in body with the page in its message and in top_up_url, for a client that reads
+// fields; false when body is no such refusal.
+func budgetRefusalWith(body []byte, page string) ([]byte, bool) {
+	var reply map[string]json.RawMessage
+	if json.Unmarshal(body, &reply) != nil {
+		return nil, false
+	}
+	var refusal map[string]any
+	if json.Unmarshal(reply["error"], &refusal) != nil {
+		return nil, false
+	}
+	detail, _ := refusal["message"].(string)
+	if refusal["type"] != budgetRefusal && !strings.Contains(detail, guardRefusal) {
+		return nil, false
+	}
+	message := "This key has too few credits left for this request. Top it up at " + page +
+		" and send the request again with the same key."
+	if detail != "" {
+		message += " Detail: " + detail
+	}
+	refusal["type"] = budgetRefusal
+	refusal["message"] = message
+	refusal["top_up_url"] = page
+	var err error
+	if reply["error"], err = json.Marshal(refusal); err != nil {
+		return nil, false
+	}
+	rewritten, err := json.Marshal(reply)
+	return rewritten, err == nil
+}
+
 // normalizeCredential reads the one credential that counts and forwards only it, as a bearer, so no other header can change
 // which key LiteLLM charges or which count this holds it to. A bearer wins over x-api-key, as at LiteLLM: Claude Code can send
 // both, with different values.
 func normalizeCredential(r *http.Request) (string, bool) {
 	token := r.Header.Get("X-Api-Key")
 	if authorization := r.Header.Get("Authorization"); authorization != "" {
-		bearer, ok := strings.CutPrefix(authorization, "Bearer ")
+		bearer, ok := strings.CutPrefix(authorization, bearerPrefix)
 		if !ok {
 			return "", false
 		}
@@ -156,7 +238,7 @@ func normalizeCredential(r *http.Request) (string, bool) {
 			r.Header.Del(header)
 		}
 	}
-	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Authorization", bearerPrefix+token)
 	return token, true
 }
 
