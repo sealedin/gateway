@@ -65,6 +65,7 @@ services:
   # Attested egress: the gateway's upstream for TEE models. It verifies each Chutes instance and each NEAR AI model
   # enclave against the policies baked into its image and forwards end-to-end encrypted to the attested key; never published.
   egress:
+    # STALE DIGEST: the policy changed after this build; rebuild, pin, remove this line.
     image: ghcr.io/sealedin/gateway-egress@sha256:13aa0b5c33dac99f3c248d12c8346453b5c3159686c2f16bb3cef6b35e5a3d46
     environment:
       CHUTES_API_KEY: ${CHUTES_API_KEY:?set CHUTES_API_KEY in the env file}
